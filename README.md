@@ -36,6 +36,15 @@ Na primeira vez, se existirem os modelos `models/pen5y_WIN_N_s0..4`, o time nasc
 
 Para testar sem mexer no time de verdade: `.venv\Scripts\python scripts\run.py tests\teste_treino.ini` (também existem `teste_replay.ini`, `teste_vivo.ini` e `teste_mt5.ini`, que usam a pasta `team_teste/` e a porta 8766).
 
+## Caminho para a conta real (forward test)
+
+Backtest nao basta: o Emillion precisa provar resultado em pregoes que acontecem depois de ele estar pronto.
+
+1. **Treino** continua rodando com o `megazord.ini` (painel na 8877). O `export_rates.py` acumula o historico: cada dia novo e somado ao `data/`, nada e apagado.
+2. **Forward test** roda junto com o `megazord_demo.ini` (`MODO = ao_vivo`, ordens na conta **demo**, painel na 8878). Usa os campeoes de `team/` carregados ao subir.
+3. **Relatorio**: `.venv\Scripts\python scriptselatorio_demo.py` le do MT5 os negocios reais do Emillion na demo e mostra o checklist: pelo menos 60 pregoes, resultado liquido positivo, fator de lucro >= 1.3, t >= 2, drawdown menor que o lucro.
+4. So depois do checklist passar: conta real com 1 contrato, `PERDA_MAX_DIA_RS` baixa e as duas travas do `PERMITIR_CONTA_REAL`.
+
 ## Estrutura
 
 | Caminho | O quê |

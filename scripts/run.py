@@ -30,7 +30,9 @@ INI = str(ROOT / "megazord.ini")
 def data_dir(s):
     """Pasta dos dados do painel: dashboard/data para o time principal, dashboard/data_<pasta> para os outros
     (assim um teste nunca sobrescreve o painel do time de verdade)."""
-    return ROOT / "dashboard" / ("data" if s.pasta_time == "team" else f"data_{s.pasta_time}")
+    name = "data" if s.pasta_time == "team" else f"data_{s.pasta_time}"
+    # o ao vivo roda em paralelo com o treino do mesmo time, entao precisa de painel proprio
+    return ROOT / "dashboard" / (f"{name}_ao_vivo" if s.modo == "ao_vivo" else name)
 
 
 def start_dashboard(port: int, open_browser=True, page="escritorio", data=None):

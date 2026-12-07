@@ -46,6 +46,10 @@ for name in wanted:
     }).reset_index(drop=True)
     path = ROOT / "data" / symbol.replace("$", "_") / f"{name}.parquet"
     path.parent.mkdir(parents=True, exist_ok=True)
+    # o MT5 so entrega ~100 mil barras: sem juntar com o arquivo salvo, cada pregao novo apagaria um antigo
+    if path.exists():
+        old = pd.read_parquet(path)
+        out = pd.concat([old, out]).drop_duplicates("time", keep="last").sort_values("time").reset_index(drop=True)
     out.to_parquet(path, index=False)
     print(f"{symbol} {name}: {len(out)} candles, {out['time'].dt.date.nunique()} pregoes, "
           f"{out['time'].min():%Y-%m-%d} -> {out['time'].max():%Y-%m-%d}  -> {path.relative_to(ROOT)}")
