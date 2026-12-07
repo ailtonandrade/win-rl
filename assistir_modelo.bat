@@ -10,8 +10,8 @@ if "%SPLIT%"=="" set SPLIT=test
 
 start "painel WIN RL" /min .venv\Scripts\python.exe scripts\serve.py
 timeout /t 2 /nobreak >nul
-start "" http://localhost:8765
+start "" http://localhost:8877
 .venv\Scripts\python.exe -W ignore scripts\watch.py --model %MODEL% --split %SPLIT%
 echo.
-echo Painel continua aberto em http://localhost:8765 (feche a janela "painel WIN RL" para desligar).
+echo Painel continua aberto em http://localhost:8877 (feche a janela "painel WIN RL" para desligar).
 pause

@@ -1,11 +1,11 @@
-"""Servidor local do painel: http://localhost:8765 (so na propria maquina)."""
+"""Servidor local do painel: http://localhost:8877 (so na propria maquina)."""
 import functools
 import http.server
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
+PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8877
 
 
 class NoCache(http.server.SimpleHTTPRequestHandler):

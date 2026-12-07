@@ -59,7 +59,7 @@ class Settings:
     promocao_t_min: float = 1.0         # forca estatistica minima para promover (teste pareado dia a dia)
     reset_aprendiz_apos: int = 3        # rodadas seguidas sem promocao: aprendiz recomeca do campeao
     velocidade_simulada: float = 2.0
-    porta: int = 8765
+    porta: int = 8877
     pasta_time: str = "team"
     abrir_navegador: bool = True
     pagina: str = "escritorio"

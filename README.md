@@ -7,7 +7,7 @@ scripts que conectam no MT5 abortam se a conta não for DEMO.
 ## Emillion (o jeito principal de usar)
 
 1. Edite o **`megazord.ini`** (`MODO`, `CONECTAR_MT5` etc.).
-2. Rode o **`run.bat`**. O escritório abre no navegador (`http://localhost:8765/escritorio.html`), e o painel com gráficos fica em `/time.html`.
+2. Rode o **`run.bat`**. O escritório abre no navegador (`http://localhost:8877/escritorio.html`), e o painel com gráficos fica em `/time.html`.
 
 | MODO | O que acontece |
 |---|---|
@@ -71,7 +71,7 @@ Para testar sem mexer no time de verdade: `.venv\Scripts\python scripts\run.py t
 - **`assistir_modelo.bat [pasta_do_modelo] [train|val|test]`**: um modelo já treinado joga todos os
   pregões do período, candle a candle.
 
-Os dois abrem `http://localhost:8765`, que é servido por `scripts/serve.py` e só fica acessível nesta
+Os dois abrem `http://localhost:8877`, que é servido por `scripts/serve.py` e só fica acessível nesta
 máquina. Atalhos: espaço para tocar/pausar, ← → para andar um candle. Clicar numa barra de
 "Pregões publicados" abre aquele dia.
 

@@ -7,7 +7,7 @@ cd /d "%~dp0"
 
 start "painel WIN RL" /min .venv\Scripts\python.exe scripts\serve.py
 timeout /t 2 /nobreak >nul
-start "" http://localhost:8765
+start "" http://localhost:8877
 .venv\Scripts\python.exe -W ignore scripts\train.py --data WIN$N --steps 1000000 --max-hold 15 --penalty 5 --tag aovivo --watch 20000 %*
 echo.
 echo Treino terminou. Modelo em models\aovivo_WIN_N_s0 (ou a seed escolhida).
