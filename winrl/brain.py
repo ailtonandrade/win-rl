@@ -44,6 +44,7 @@ class BrainCallback(BaseCallback):
         self.name, self.round, self.files = name, round_, files
         self.inputs = list(FEATURE_SETS[feature_set]) + POSITION_FEATURES
         self.prev = None
+        self.obs = None
         self.hist = []
         if self.path.exists():  # continua a curva das rodadas anteriores
             try:
@@ -54,9 +55,16 @@ class BrainCallback(BaseCallback):
     def _on_step(self):
         return True
 
+    def _on_rollout_end(self):
+        # buffer cheio com o que ele acabou de viver. No rollout_start o SB3 ja zerou o buffer,
+        # por isso os candles sao guardados aqui e passam pela rede depois do treino.
+        buf = self.model.rollout_buffer.observations
+        rows = buf.reshape(-1, buf.shape[-1])
+        self.obs = rows[np.linspace(0, len(rows) - 1, N_SAMPLES).astype(int)].copy()
+
     def _on_rollout_start(self):
         # roda logo depois de cada train() do PPO: os pesos acabaram de mudar
-        if self.model.num_timesteps == 0:
+        if self.model.num_timesteps == 0 or self.obs is None:
             return
         try:
             self._write()
@@ -72,10 +80,7 @@ class BrainCallback(BaseCallback):
             change = [round(float(np.linalg.norm(w - p) / max(np.linalg.norm(p), 1e-9)), 6) for w, p in zip(ws, self.prev)]
         self.prev = [w.copy() for w in ws]
 
-        buf = self.model.rollout_buffer.observations  # (n_steps, n_envs, obs): o que ele acabou de viver
-        rows = buf.reshape(-1, buf.shape[-1])
-        pick = np.linspace(0, len(rows) - 1, N_SAMPLES).astype(int)
-        x = torch.as_tensor(rows[pick], dtype=torch.float32)
+        x = torch.as_tensor(self.obs, dtype=torch.float32)
         acts = [x.numpy()]
         with torch.no_grad():
             h = x
