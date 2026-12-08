@@ -147,22 +147,31 @@ if not stopping:
     model.learn(total_timesteps=steps, callback=callbacks, reset_num_timesteps=False, progress_bar=False)
 else:
     best_nota, best_state, best_at, stale = None, None, 0, 0
+    def check(done):
+        r = score(model, stop_env)[0]
+        ok = r["trades"] >= s.min_trades_dia * len(stop_env.days)  # quem quase nao opera nao vira melhor ponto
+        checks.append({"passos": done, "nota": r["nota"], "trades": r["trades"], "valido": ok})
+        return r["nota"] if ok else None
+
     if not fresh and tr.learner.exists():  # o ponto de partida tambem concorre: estudar mais pode piorar
-        best_nota, best_state = score(model, stop_env)[0]["nota"], copy.deepcopy(model.policy.state_dict())
-        checks.append({"passos": 0, "nota": best_nota})
+        best_nota = check(0)
+        if best_nota is not None:
+            best_state = copy.deepcopy(model.policy.state_dict())
     done = 0
     while done < steps and stale < s.paciencia:
         chunk = min(s.avaliar_a_cada, steps - done)
         model.learn(total_timesteps=chunk, callback=callbacks, reset_num_timesteps=False, progress_bar=False)
         done = model.num_timesteps - start_ts
-        nota = score(model, stop_env)[0]["nota"]
-        checks.append({"passos": done, "nota": nota})
-        if best_nota is None or nota > best_nota:
+        nota = check(done)
+        if nota is None:
+            stale = 0 if best_nota is None else stale + 1  # sem ponto valido ainda: continua estudando
+        elif best_nota is None or nota > best_nota:
             best_nota, best_state, best_at, stale = nota, copy.deepcopy(model.policy.state_dict()), done, 0
         else:
             stale += 1
         progress(phase="estudando", steps_done=done, total_timesteps=model.num_timesteps, melhor_passos=best_at)
-    model.policy.load_state_dict(best_state)
+    if best_state is not None:
+        model.policy.load_state_dict(best_state)
 model.save(tr.learner)
 
 progress(phase="prova", steps_done=steps, total_timesteps=model.num_timesteps)
@@ -173,7 +182,8 @@ if tr.champion.exists():
     sd = diff.std(ddof=1) if len(diff) > 1 else 0.0
     t_stat = float(diff.mean() / (sd / np.sqrt(len(diff)))) if sd > 0 else 0.0
     # a nota pune perdas grandes: sem exigir lucro real, ficar parado (nota 0) ganharia de um campeao arriscado
-    promoted = bool(diff.mean() > 0 and t_stat >= s.promocao_t_min and learner["pts"] > 0)
+    active = learner["trades"] >= s.min_trades_dia * len(all_days)
+    promoted = bool(diff.mean() > 0 and t_stat >= s.promocao_t_min and learner["pts"] > 0 and active)
 else:
     champion, diff, t_stat, promoted = None, np.zeros(len(all_days)), None, True
 if promoted:

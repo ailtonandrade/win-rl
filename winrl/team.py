@@ -66,6 +66,7 @@ class Settings:
     reset_do_zero: bool = False         # true = recomeca com rede nova; false = copia do campeao
     avaliar_a_cada: int = 0             # passos entre provas de parada (0 = estuda tudo sem parar no melhor ponto)
     paciencia: int = 4                  # provas seguidas sem melhora para encerrar o estudo da rodada
+    min_trades_dia: float = 0.0         # negocios por dia minimos na prova para um aprendiz poder ser promovido
     bloco_validacao: int = 10           # pregoes seguidos por janela da validacao sorteada a cada rodada
     velocidade_simulada: float = 2.0
     porta: int = 8877
