@@ -62,7 +62,11 @@ class Settings:
     desvio_max_pts: float = 50.0
     validacao_frac: float = 0.20        # fatia da prova de cada trader (logo apos o estudo)
     promocao_t_min: float = 1.0         # forca estatistica minima para promover (teste pareado dia a dia)
-    reset_aprendiz_apos: int = 3        # rodadas seguidas sem promocao: aprendiz recomeca do campeao
+    reset_aprendiz_apos: int = 3        # rodadas seguidas sem promocao: aprendiz recomeca
+    reset_do_zero: bool = False         # true = recomeca com rede nova; false = copia do campeao
+    avaliar_a_cada: int = 0             # passos entre provas de parada (0 = estuda tudo sem parar no melhor ponto)
+    paciencia: int = 4                  # provas seguidas sem melhora para encerrar o estudo da rodada
+    bloco_validacao: int = 10           # pregoes seguidos por janela da validacao sorteada a cada rodada
     velocidade_simulada: float = 2.0
     porta: int = 8877
     pasta_time: str = "team"

@@ -1,15 +1,18 @@
 """Uma rodada de estudo de UM trader do time (o run.py roda os 5 em paralelo).
 
-1. o aprendiz (learner.zip) continua estudando PASSOS_POR_RODADA nos pregoes de treino,
+1. o aprendiz (learner.zip) continua estudando ate PASSOS_POR_RODADA nos pregoes de treino,
    com uma taxa de aprendizado propria de cada trader (diversidade);
-   se falhou RESET_APRENDIZ_APOS rodadas seguidas, antes recomeca do campeao com passos menores;
-2. prova: aprendiz e campeao jogam os pregoes de validacao (que nenhum dos dois estudou);
+   a cada RESET_APRENDIZ_APOS rodadas sem promocao, antes recomeca (rede nova ou copia do campeao);
+   com AVALIAR_A_CADA, faz provas curtas no caminho e guarda o melhor ponto: parar antes de decorar;
+2. prova: aprendiz e campeao jogam os pregoes de validacao (que nenhum dos dois estudou).
+   A validacao e sorteada em janelas a cada rodada: metade para a parada, metade para a promocao;
 3. promocao por merito: compara o resultado DIA A DIA (teste t pareado). So promove se o
    aprendiz for melhor na media e com t >= PROMOCAO_T_MIN. Senao o campeao fica.
 
   python scripts/team_round.py --trader 0 --round 3
 """
 import argparse
+import copy
 import json
 import shutil
 import sys
@@ -74,51 +77,95 @@ for r in reversed(hist):
     if r.get("promoted"):
         break
     fails += 1
-reset = bool(s.reset_aprendiz_apos) and fails >= s.reset_aprendiz_apos and tr.champion.exists()
-if reset:
+reset = bool(s.reset_aprendiz_apos) and fails > 0 and fails % s.reset_aprendiz_apos == 0 and tr.champion.exists()
+fresh = reset and s.reset_do_zero
+if reset and not fresh:
     # travado: o aprendiz recomeca do melhor cerebro ja testado e refina com passos menores
     shutil.copy(tr.champion, tr.learner)
-lr = LR_BASE * LR_MULT[a.trader % len(LR_MULT)] * (.5 if reset else 1.0)
+lr = LR_BASE * LR_MULT[a.trader % len(LR_MULT)] * (.5 if reset and not fresh else 1.0)
 
 venv = make_vec_env(lambda: WinDayTradeEnv(train_df, s.env), n_envs=4, seed=a.trader * 1000 + a.round)
-if tr.learner.exists():
+if tr.learner.exists() and not fresh:
     model = PPO.load(tr.learner, env=venv, device="cpu")
     model.learning_rate = lr
     model.lr_schedule = get_schedule_fn(lr)
 else:
-    model = PPO("MlpPolicy", venv, seed=a.trader, n_steps=2048, batch_size=1024, learning_rate=lr, gamma=0.99,
+    model = PPO("MlpPolicy", venv, seed=a.trader * 7919 + a.round if fresh else a.trader, n_steps=2048, batch_size=1024, learning_rate=lr, gamma=0.99,
                 gae_lambda=0.95, ent_coef=0.01, clip_range=0.2, policy_kwargs=dict(net_arch=s.rede), device="cpu")
-if reset:
+if reset and not fresh:
     model.set_random_seed(a.trader * 7919 + a.round)
 
-progress(phase="estudando", steps_done=0, total_timesteps=model.num_timesteps)
-brain = BrainCallback(tr.dir, tr.name, a.round, s.features, {"aprendiz": tr.learner, "campeao": tr.champion})
-model.learn(total_timesteps=steps, callback=[Progress(), brain], reset_num_timesteps=False, progress_bar=False)
-model.save(tr.learner)
+# ---------------------------------------------------------------- validacao sorteada da rodada
+def val_env(days):
+    env = WinDayTradeEnv(val_df, s.env, random_days=False)  # features no df inteiro: sem aquecimento quebrado
+    env.days = [d for d in env.days if d[0] in days]
+    return env
 
-# ---------------------------------------------------------------- prova na validacao
-progress(phase="prova", steps_done=steps, total_timesteps=model.num_timesteps)
-val = WinDayTradeEnv(val_df, s.env, random_days=False)
+
+val_days = [d for d, _, _ in WinDayTradeEnv(val_df, s.env, random_days=False).days]
+stopping = s.avaliar_a_cada > 0
+if stopping:
+    # mesmo sorteio para os 5 traders da rodada; janelas de pregoes seguidos guardam o regime de cada trecho
+    blocks = [val_days[i:i + s.bloco_validacao] for i in range(0, len(val_days), s.bloco_validacao)]
+    order = np.random.default_rng(a.round).permutation(len(blocks))
+    half = len(blocks) // 2
+    stop_days = {d for i in order[:half] for d in blocks[i]}
+    stop_env = val_env(stop_days)
+    val = val_env(set(val_days) - stop_days)
+else:
+    val = val_env(set(val_days))
 all_days = [d for d, _, _ in val.days]
 
 
-def score(path):
+def score(policy_or_path, env=None):
     """Resultado na validacao: total e a nota de cada pregao (para comparar dia a dia).
 
     A nota do dia e o PnL menos a mesma cobranca de perdas grandes do aprendizado, para a promocao
     premiar o que o treino pede: lucro sem caudas."""
-    f = probs_fn(PPO.load(path, device="cpu"))
-    r = val.run_policy(lambda o: int(np.argmax(f(o))))
+    env = env or val
+    days = [d for d, _, _ in env.days]
+    pol = PPO.load(policy_or_path, device="cpu") if isinstance(policy_or_path, Path) else policy_or_path
+    f = probs_fn(pol)
+    r = env.run_policy(lambda o: int(np.argmax(f(o))))
     df = r.frame()
     if len(df):
         df["nota"] = df["pts"] - df["pts"].map(lambda p: big_loss_charge(p, s.env))
     daily = df.groupby("day")["nota"].sum() if len(df) else pd.Series(dtype=float)
-    daily = np.array([float(daily.get(d, 0.0)) for d in all_days])
+    daily = np.array([float(daily.get(d, 0.0)) for d in days])
     pts = float(df["pts"].sum()) if len(df) else 0.0
-    return {"pts": round(pts, 1), "nota": round(float(daily.sum()), 1), "trades": len(df), "pts_dia": round(pts / len(all_days), 1),
+    return {"pts": round(pts, 1), "nota": round(float(daily.sum()), 1), "trades": len(df), "pts_dia": round(pts / len(days), 1),
             "acerto": round(float((df["pts"] > 0).mean()), 3) if len(df) else None}, daily
 
 
+# ---------------------------------------------------------------- estudo com parada no melhor ponto
+progress(phase="estudando", steps_done=0, total_timesteps=model.num_timesteps)
+brain = BrainCallback(tr.dir, tr.name, a.round, s.features, {"aprendiz": tr.learner, "campeao": tr.champion})
+callbacks = [Progress(), brain]
+start_ts = model.num_timesteps
+checks = []
+if not stopping:
+    model.learn(total_timesteps=steps, callback=callbacks, reset_num_timesteps=False, progress_bar=False)
+else:
+    best_nota, best_state, best_at, stale = None, None, 0, 0
+    if not fresh and tr.learner.exists():  # o ponto de partida tambem concorre: estudar mais pode piorar
+        best_nota, best_state = score(model, stop_env)[0]["nota"], copy.deepcopy(model.policy.state_dict())
+        checks.append({"passos": 0, "nota": best_nota})
+    done = 0
+    while done < steps and stale < s.paciencia:
+        chunk = min(s.avaliar_a_cada, steps - done)
+        model.learn(total_timesteps=chunk, callback=callbacks, reset_num_timesteps=False, progress_bar=False)
+        done = model.num_timesteps - start_ts
+        nota = score(model, stop_env)[0]["nota"]
+        checks.append({"passos": done, "nota": nota})
+        if best_nota is None or nota > best_nota:
+            best_nota, best_state, best_at, stale = nota, copy.deepcopy(model.policy.state_dict()), done, 0
+        else:
+            stale += 1
+        progress(phase="estudando", steps_done=done, total_timesteps=model.num_timesteps, melhor_passos=best_at)
+    model.policy.load_state_dict(best_state)
+model.save(tr.learner)
+
+progress(phase="prova", steps_done=steps, total_timesteps=model.num_timesteps)
 learner, l_daily = score(tr.learner)
 if tr.champion.exists():
     champion, c_daily = score(tr.champion)
@@ -139,7 +186,7 @@ row = {"round": a.round, "time": time.strftime("%Y-%m-%d %H:%M"), "total_timeste
        "learner": learner, "champion_before": champion, "promoted": promoted,
        "t_stat": None if t_stat is None else round(t_stat, 2),
        "diff_pts_dia": round(float(diff.mean()), 1), "dias_melhor": int((diff > 0).sum()), "dias_pior": int((diff < 0).sum()),
-       "lr": lr, "reset": reset,
+       "lr": lr, "reset": reset, "do_zero": fresh, "parada": checks,
        "val_days": len(all_days), "val_period": f"{val_df['time'].min():%Y-%m-%d} a {val_df['time'].max():%Y-%m-%d}"}
 tr.append_history(row)
 progress(phase="pronto", steps_done=steps, total_timesteps=model.num_timesteps, learner=learner,
