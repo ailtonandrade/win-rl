@@ -44,7 +44,8 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 if __name__ == "__main__":
     port = int(sys.argv[1])
+    host = sys.argv[2] if len(sys.argv) > 2 else "127.0.0.1"  # 0.0.0.0 = outros aparelhos da rede local
     Quiet.port = port
-    srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Quiet, directory=str(DASH)))
-    print(f"painel na porta {port}, dados em {data_dir(port).name}", flush=True)
+    srv = http.server.ThreadingHTTPServer((host, port), functools.partial(Quiet, directory=str(DASH)))
+    print(f"painel em {host}:{port}, dados em {data_dir(port).name}", flush=True)
     srv.serve_forever()

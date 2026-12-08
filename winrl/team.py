@@ -33,6 +33,7 @@ POS_TO_ACTION = {0: 0, 1: 1, -1: 2}
 @dataclass
 class Settings:
     modo: str = "treino"
+    acesso_rede: bool = False          # true = painel abre de outros aparelhos da rede local
     pausado: bool = False               # true = run.py sai sem fazer nada (o autostart pula este ini)
     traders: int = 5
     votos_para_entrar: int = 4

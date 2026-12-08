@@ -40,7 +40,17 @@ def port_busy(port: int) -> bool:
         return sk.connect_ex(("127.0.0.1", port)) == 0
 
 
-def start_dashboard(port: int, open_browser=True, page="escritorio", data=None):
+def lan_ip() -> str | None:
+    """IP deste PC na rede local (UDP connect nao manda pacote, so escolhe a interface)."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sk:
+            sk.connect(("192.0.2.1", 9))
+            return sk.getsockname()[0]
+    except OSError:
+        return None
+
+
+def start_dashboard(port: int, open_browser=True, page="escritorio", data=None, rede=False):
     """O servidor roda em processo proprio (scripts/painel.py) e sobrevive ao fim de cada rodada;
     aqui so apontamos para a pasta de dados deste time."""
     data = data or ROOT / "dashboard" / "data"
@@ -50,7 +60,7 @@ def start_dashboard(port: int, open_browser=True, page="escritorio", data=None):
     else:
         flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
         log = open(ROOT / "logs" / f"painel_{port}.log", "a")
-        subprocess.Popen([PY, "-u", "scripts/painel.py", str(port)], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+        subprocess.Popen([PY, "-u", "scripts/painel.py", str(port), "0.0.0.0" if rede else "127.0.0.1"], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
                          stdin=subprocess.DEVNULL, creationflags=flags, close_fds=True)
         for _ in range(40):
             if port_busy(port):
@@ -59,6 +69,8 @@ def start_dashboard(port: int, open_browser=True, page="escritorio", data=None):
     url = f"http://localhost:{port}/{'time' if page == 'painel' else 'escritorio'}.html"
     print(f"Escritorio: http://localhost:{port}/escritorio.html")
     print(f"Painel:     http://localhost:{port}/time.html")
+    if rede and (ip := lan_ip()):
+        print(f"Na rede:    http://{ip}:{port}/escritorio.html")
     if open_browser:
         webbrowser.open(url)
 
@@ -284,7 +296,7 @@ if __name__ == "__main__":
         raise SystemExit(f"{Path(INI).name} esta PAUSADO = true, nada a fazer.")
     print(f"EMILLION | modo {s.modo} | {s.timeframe} | {s.traders} traders | entra com {s.votos_para_entrar}, mantem com {s.votos_para_manter}"
           f" | CONECTAR_MT5={s.conectar_mt5} ENVIAR_ORDENS={s.enviar_ordens}")
-    start_dashboard(s.porta, s.abrir_navegador, s.pagina, data_dir(s))
+    start_dashboard(s.porta, s.abrir_navegador, s.pagina, data_dir(s), s.acesso_rede)
     try:
         {"treino": mode_treino, "replay": mode_replay, "ao_vivo": mode_ao_vivo}[s.modo](s)
     except KeyboardInterrupt:
