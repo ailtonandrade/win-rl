@@ -392,13 +392,12 @@ function wallZ(z, inner, holes = []) {   // parede ao longo de x (fundo/frente),
 }
 const WIN = [1.0, 5.7, 1.3, 3.75];
 const walls = {
-  left: wallX(0, -1), right: wallX(W, 1),
+  left: wallX(0, -1), right: new THREE.Group(),  // sem divisoria: escritorio e sala de reuniao abertos
   back: wallZ(0, -1, [WIN]), front: wallZ(D, 1),
 };
 // lambri (por dentro)
 cube(walls.left, 0, 0, 0, .04, 1.05, D, WAINS, false); cube(walls.left, 0, 1.05, 0, .06, .08, D, '#5c4630', false);
 cube(walls.back, 0, 0, 0, W, 1.05, .04, '#9c7a56', false); cube(walls.back, 0, 1.05, 0, W, .08, .06, '#6b5238', false);
-cube(walls.right, W - .04, 0, 0, .04, 1.05, D, WAINS, false);
 cube(walls.front, 0, 0, D - .04, W, 1.05, .04, '#9c7a56', false);
 // janela: caixilhos e vidro
 const glass = new THREE.Mesh(new THREE.PlaneGeometry(WIN[1] - WIN[0], WIN[3] - WIN[2]), new THREE.MeshStandardMaterial({ color: '#bfe6ff', transparent: true, opacity: .12, roughness: .05, metalness: .2 }));
@@ -653,7 +652,9 @@ function drawProvas(ctx, w, h, hist) {
 // A animacao so encena o que esta no arquivo: cada candle estudado (samples) passa pela rede camada a
 // camada; o pulso de cada ligacao tem a forca real ativacao_origem x peso, e a decisao e o probs real.
 const NW = 1600, NH = 700, NET_W = 1010, SAMPLE_MS = 3200, NFPS = 25;
-const tvN = canvasTex(NW, NH, drawNeural);
+// a textura da parede e menor que o desenho (60%): o upload por quadro e o que pesa; o modal desenha em resolucao cheia
+const TVN_K = .6, tvN = canvasTex(Math.round(NW * TVN_K), Math.round(NH * TVN_K), (ctx, w, h, b, team) => {
+  ctx.setTransform(TVN_K, 0, 0, TVN_K, 0, 0); drawNeural(ctx, NW, NH, b, team); ctx.setTransform(1, 0, 0, 1, 0, 0); });
 const NN = { brains: [], sel: 0, auto: true, edgeKey: '', edgeCache: null, lastSwitch: 0, t0: performance.now(), lastDraw: 0,
   seen: {}, fx: [], steps: 0, stepsName: '', switchT: 0, flashT: -1e9, pulses: null, pulseKey: '' };
 const kb = v => v == null ? '-' : v >= 1048576 ? fmt(v / 1048576, 1) + ' MB' : fmt(v / 1024, 0) + ' KB';
@@ -853,8 +854,15 @@ function neuralRedraw() {
   const b = NN.brains[NN.sel];
   if (ZOOM.cfg?.id !== 'neural') tvN.draw(b, index?.team);
 }
+const _frus = new THREE.Frustum(), _pm = new THREE.Matrix4(), _tvp = new THREE.Vector3();
 function neuralTick(now) {
-  if (!studyMode() || now - NN.lastDraw < 1000 / NFPS) return;
+  if (!studyMode() || ZOOM.cfg?.id === 'neural') return;
+  // so redesenha o telao da parede se ele aparece na camera; longe, menos quadros
+  if (!walls.left.visible) return;
+  _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (!_frus.intersectsObject(tvAMesh)) return;
+  const fps = camera.position.distanceTo(tvAMesh.getWorldPosition(_tvp)) > 14 ? 8 : 15;
+  if (now - NN.lastDraw < 1000 / fps) return;
   NN.lastDraw = now; neuralRedraw();
 }
 function neuralEvents() {
