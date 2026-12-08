@@ -280,6 +280,8 @@ if __name__ == "__main__":
         INI = str(Path(sys.argv[1]).resolve())
     s = load_settings(Path(INI))
     (ROOT / "logs").mkdir(exist_ok=True)
+    if s.pausado:
+        raise SystemExit(f"{Path(INI).name} esta PAUSADO = true, nada a fazer.")
     print(f"EMILLION | modo {s.modo} | {s.timeframe} | {s.traders} traders | entra com {s.votos_para_entrar}, mantem com {s.votos_para_manter}"
           f" | CONECTAR_MT5={s.conectar_mt5} ENVIAR_ORDENS={s.enviar_ordens}")
     start_dashboard(s.porta, s.abrir_navegador, s.pagina, data_dir(s))
