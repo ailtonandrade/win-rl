@@ -131,7 +131,7 @@
     <span class="meta" id="clock">--</span>
     <span class="scorebox"><span class="score" id="score">0</span> <span class="meta" id="score-unit">pts</span></span>
     <span class="spacer"></span>
-    <div class="ctl"><button id="neural-btn" title="rede neural de cada trader, ao vivo">🧠 rede</button><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
+    <div class="ctl"><button id="neural-btn" title="rede neural de cada trader, ao vivo">🧠 rede</button><button id="live-btn" title="TV da sala de reuniao: Emillion na demo">📺 ao vivo</button><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
   </div>
 
   <div class="box scene" id="scene">
@@ -155,6 +155,12 @@
     <div class="nhd"><span>🧠 REDE NEURAL · DADOS REAIS DO ESTUDO</span><span id="neural-who"></span><button id="neural-close" title="fechar">×</button></div>
     <canvas id="neural-c" width="1600" height="700"></canvas>
     <div class="nft">bolinhas: neuronios (laranja = ativado +, azul = ativado −) · linhas: os pesos mais fortes (verde +, vermelho −) · cada quadro e um candle real que ele acabou de estudar passando pela rede</div>
+  </div></div>
+
+  <div class="neural" id="livebox"><div class="nbox" style="width:min(100%,1280px)">
+    <div class="nhd"><span>📺 SALA DE REUNIAO · EMILLION NA CONTA DEMO</span><span style="flex:1"></span><button id="live-close" title="fechar">×</button></div>
+    <canvas id="live-c" width="1280" height="720"></canvas>
+    <div class="nft">mercado aberto: tempo real (janela "EMILLION demo"). Fechado: o ultimo pregao. Faixas azul/laranja = Emillion comprado/vendido.</div>
   </div></div>
 
   <div class="side">
@@ -221,6 +227,7 @@ async function load(id) {
 
 // ============================================================== mundo 3D
 const W = 13, D = 9, H = 4, DESK_W = 1.9, DESK_D = .95, DESK_H = .75, MON_X = .7, MON_W = .82, SEAT_DX = MON_X + MON_W / 2 + .12;
+const MR = 5.6, WT = W + MR;   // sala de reuniao anexa a direita
 const DESKS = [[1.6, 1.5], [4.5, 1.5], [7.4, 1.5], [3.0, 4.6], [5.9, 4.6]];
 const QC = [0.82, 0.74];
 const COOLER_SPOT = [11.75, 1.35];
@@ -237,7 +244,7 @@ const scene = new THREE.Scene();
 scene.background = new THREE.Color('#79c3ff');
 scene.fog = new THREE.Fog('#79c3ff', 60, 220);
 const camera = new THREE.PerspectiveCamera(40, 1, .1, 600);
-const HOME = { pos: new THREE.Vector3(16.5, 11.5, 16), target: new THREE.Vector3(6, .8, 4) };
+const HOME = { pos: new THREE.Vector3(22, 16.5, 21.5), target: new THREE.Vector3(9.6, .6, 4.2) };
 camera.position.copy(HOME.pos);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.copy(HOME.target);
@@ -300,9 +307,9 @@ function plane(parent, w, h, m, x, y, z, ry = 0) {
 const hemi = new THREE.HemisphereLight('#dbeaff', '#5a4630', .9); scene.add(hemi);
 const sun = new THREE.DirectionalLight('#fff4dd', 1.6);
 sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-Object.assign(sun.shadow.camera, { left: -12, right: 12, top: 12, bottom: -12, near: 1, far: 80 });
+Object.assign(sun.shadow.camera, { left: -15, right: 15, top: 15, bottom: -15, near: 1, far: 80 });
 sun.shadow.bias = -.0005;
-sun.target.position.set(6.5, 0, 4.5); scene.add(sun, sun.target);
+sun.target.position.set(9.3, 0, 4.5); scene.add(sun, sun.target);
 const lamps = [[2.5, 3.4, .5], [6.6, 3.4, .5], [.5, 3.4, 4.5], [12.4, 3.4, 4.5]].map(([x, y, z]) => {
   const l = new THREE.PointLight('#ffd9a0', .3, 9, 1.6); l.position.set(x, y, z); scene.add(l); return l;
 });
@@ -316,8 +323,8 @@ const roadMat = mat('#22252b');
 [[-14, 0], [24, 0]].forEach(([z]) => { const r = new THREE.Mesh(new THREE.PlaneGeometry(500, 9), roadMat); r.rotation.x = -Math.PI / 2; r.position.set(0, GROUND_Y + .05, z); city.add(r); });
 [[-12], [28]].forEach(([x]) => { const r = new THREE.Mesh(new THREE.PlaneGeometry(9, 500), roadMat); r.rotation.x = -Math.PI / 2; r.position.set(x, GROUND_Y + .06, 0); city.add(r); });
 // a torre do nosso escritorio
-cube(city, -.4, GROUND_Y, -.4, W + .8, -GROUND_Y - .3, D + .8, mat('#5c6b80', { roughness: .4, metalness: .3 }), false);
-for (let y = GROUND_Y + 2; y < -1; y += 3.2) cube(city, -.45, y, -.45, W + .9, .25, D + .9, '#3a4555', false);
+cube(city, -.4, GROUND_Y, -.4, WT + .8, -GROUND_Y - .3, D + .8, mat('#5c6b80', { roughness: .4, metalness: .3 }), false);
+for (let y = GROUND_Y + 2; y < -1; y += 3.2) cube(city, -.45, y, -.45, WT + .9, .25, D + .9, '#3a4555', false);
 const winTex = canvasTex(64, 128, (ctx, w, h) => {
   ctx.fillStyle = '#2b3445'; ctx.fillRect(0, 0, w, h);
   for (let y = 4; y < h; y += 8) for (let x = 4; x < w; x += 8) { ctx.fillStyle = Math.random() < .55 ? '#ffe08a' : '#1a2030'; ctx.fillRect(x, y, 4, 5); }
@@ -748,6 +755,107 @@ $('neural-close').onclick = () => $('neural').classList.remove('open');
 $('neural').onclick = e => { if (e.target.id === 'neural') $('neural').classList.remove('open'); };
 addEventListener('keydown', e => { if (e.key === 'Escape') $('neural').classList.remove('open'); });
 setInterval(() => { if (!studyMode()) return; NN.sample++; neuralRedraw(); }, 900);
+// ---------- sala de reuniao (anexa a direita) com a TV AO VIVO da demo
+const MX = W, MW = MR, MCX = MX + MW / 2;
+const meet = new THREE.Group(); room.add(meet);
+const carpet = canvasTex(256, 256, (ctx, w, h) => { ctx.fillStyle = '#7d8496'; ctx.fillRect(0, 0, w, h);
+  for (let i = 0; i < 900; i++) { ctx.fillStyle = Math.random() < .5 ? '#878ea0' : '#737a8c'; ctx.fillRect(Math.random() * w, Math.random() * h, 2, 2); } });
+carpet.draw(); carpet.tex.wrapS = carpet.tex.wrapT = THREE.RepeatWrapping; carpet.tex.repeat.set(MW / 2, D / 2);
+const mFloor = new THREE.Mesh(new THREE.PlaneGeometry(MW, D), new THREE.MeshStandardMaterial({ map: carpet.tex, roughness: .95 }));
+mFloor.rotation.x = -Math.PI / 2; mFloor.position.set(MCX, .002, D / 2); mFloor.receiveShadow = true; meet.add(mFloor);
+walls.back2 = new THREE.Group(); room.add(walls.back2);
+cube(walls.back2, MX, 0, -.2, MW + .2, H, .2, WALLC); cube(walls.back2, MX - .2, H, -.2, MW + .4, .25, .2, '#4a3a2a');
+cube(walls.back2, MX, 0, 0, MW, 1.05, .04, '#9c7a56', false); cube(walls.back2, MX, 1.05, 0, MW, .08, .06, '#6b5238', false);
+walls.front2 = new THREE.Group(); room.add(walls.front2);
+cube(walls.front2, MX, 0, D, MW + .2, H, .2, WALLC); cube(walls.front2, MX - .2, H, D, MW + .4, .25, .2, '#4a3a2a');
+walls.right2 = new THREE.Group(); room.add(walls.right2);
+cube(walls.right2, WT, 0, -.2, .2, H, D + .4, WALLC); cube(walls.right2, WT, H, -.2, .2, .25, D + .4, '#4a3a2a');
+cube(walls.right2, WT - .04, 0, 0, .04, 1.05, D, WAINS, false);
+// mesa comprida e cadeiras
+const TBL = { x: MCX - .75, z: 3.1, w: 1.5, d: 4.2 };
+cube(meet, TBL.x, .72, TBL.z, TBL.w, .07, TBL.d, mat('#3b2a1e', { roughness: .45 }));
+[[.15, .2], [TBL.w - .3, .2], [.15, TBL.d - .35], [TBL.w - .3, TBL.d - .35]].forEach(([dx, dz]) => cube(meet, TBL.x + dx, 0, TBL.z + dz, .15, .72, .15, '#2a1d14'));
+function chair(x, z, rot) {
+  const g = new THREE.Group(); g.position.set(x, 0, z); g.rotation.y = rot; meet.add(g);
+  cube(g, -.24, .44, -.24, .48, .08, .48, '#1f2a44'); cube(g, -.24, .52, .2, .48, .55, .07, '#1f2a44');
+  cube(g, -.04, 0, -.04, .08, .44, .08, '#555');
+}
+for (let k = 0; k < 3; k++) { const z = TBL.z + .7 + k * 1.4; chair(TBL.x - .45, z, Math.PI / 2); chair(TBL.x + TBL.w + .45, z, -Math.PI / 2); }
+chair(MCX, TBL.z + TBL.d + .5, 0);
+cube(meet, MCX - .3, .79, TBL.z + 1.2, .6, .02, .4, '#ddd', false);
+cube(meet, MCX - .1, .79, TBL.z + 2.8, .35, .1, .25, '#222', false);
+plant(WT - .6, D - .6, 1.1); plant(MX + .6, .6, .9);
+// placa e TV
+const sign = canvasTex(512, 96, (ctx, w, h) => { ctx.fillStyle = '#1b1b1b'; ctx.fillRect(0, 0, w, h);
+  ctx.font = '30px "Press Start 2P", monospace'; ctx.fillStyle = '#ffd166'; ctx.textAlign = 'center'; ctx.fillText('SALA DE REUNIAO', w / 2, 62); });
+sign.draw(); plane(walls.back2, 2.2, .41, new THREE.MeshBasicMaterial({ map: sign.tex, toneMapped: false }), MCX, 3.72, .13);
+const tvL = canvasTex(1280, 720, drawLiveTV);
+cube(walls.back2, MCX - 2.3, 1.15, .02, 4.6, 2.62, .12, '#111');
+plane(walls.back2, 4.45, 2.5, new THREE.MeshBasicMaterial({ map: tvL.tex, toneMapped: false }), MCX, 2.46, .15);
+const meetLamp = new THREE.PointLight('#ffe2b0', 1.1, 10, 1.4); meetLamp.position.set(MCX, 3.4, 4.5); scene.add(meetLamp);
+
+// TV AO VIVO: le os dados da demo (outra janela do autostart). Mercado aberto = tempo real; fechado = ultimo pregao.
+const LIVE = { dirs: ['data_team_demo_ao_vivo', 'data_ao_vivo'], idx: null, ep: null, epStamp: null, ok: false };
+const POS_TXT = { 1: ['COMPRADO', '#3b8cff'], '-1': ['VENDIDO', '#ff8a3d'], 0: ['ZERADO', '#8a96b3'] };
+function drawLiveTV(ctx, w, h) {
+  ctx.fillStyle = '#06121f'; ctx.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 6) { ctx.fillStyle = 'rgba(255,255,255,.025)'; ctx.fillRect(0, y, w, 2); }
+  const P = '"Press Start 2P", monospace';
+  ctx.font = `26px ${P}`; ctx.fillStyle = '#ffd166'; ctx.fillText('EMILLION NA DEMO', 28, 50);
+  const ix = LIVE.idx, e = LIVE.ep;
+  if (!LIVE.ok || !ix) { ctx.font = `24px ${P}`; ctx.fillStyle = '#8a96b3'; ctx.fillText('DEMO DESLIGADA', 28, h / 2); ctx.font = '22px monospace'; ctx.fillText('a janela "EMILLION demo" nao esta publicando dados', 28, h / 2 + 40); return; }
+  const lv = ix.live || {}, closed = !!lv.closed || !e;
+  const pill = closed ? ['MERCADO FECHADO', '#5c6b8a', '#cfd8ff'] : ['● AO VIVO', '#4a1015', '#ff9aa2'];
+  ctx.font = `20px ${P}`; const pw = ctx.measureText(pill[0]).width + 30;
+  ctx.fillStyle = pill[1]; ctx.fillRect(w - pw - 28, 22, pw, 40); ctx.fillStyle = pill[2]; ctx.fillText(pill[0], w - pw - 13, 52);
+  if (!e) { ctx.font = `22px ${P}`; ctx.fillStyle = '#8a96b3'; ctx.fillText('AGUARDANDO O PRIMEIRO PREGAO', 28, h / 2); return; }
+  ctx.font = `16px ${P}`; ctx.fillStyle = '#8a96b3';
+  ctx.fillText(closed ? `ULTIMO PREGAO ${e.day.split('-').reverse().join('/')}` : `HOJE ${lv.updated || ''}`, 28, 86);
+  // grafico do dia, com as faixas em que o Emillion estava posicionado
+  const bars = e.bars, steps = e.steps || [], CX = 28, CY = 110, CW = 820, CH = 470;
+  const cl = bars.map(b => b[4]), lo = Math.min(...bars.map(b => b[3])), hi = Math.max(...bars.map(b => b[2])), rg = Math.max(hi - lo, 1);
+  const xOf = i => CX + i * CW / Math.max(bars.length - 1, 1), yOf = v => CY + CH - (v - lo) / rg * CH;
+  ctx.fillStyle = '#0b1a2b'; ctx.fillRect(CX, CY, CW, CH);
+  steps.forEach(s => { if (s.pos) { ctx.fillStyle = s.pos > 0 ? 'rgba(59,140,255,.22)' : 'rgba(255,138,61,.22)'; ctx.fillRect(xOf(s.i), CY, Math.max(1, CW / bars.length), CH); } });
+  ctx.strokeStyle = cl.at(-1) >= cl[0] ? '#26a69a' : '#ef5350'; ctx.lineWidth = 3; ctx.beginPath();
+  cl.forEach((v, i) => i ? ctx.lineTo(xOf(i), yOf(v)) : ctx.moveTo(xOf(i), yOf(v))); ctx.stroke();
+  ctx.font = '20px monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText(fmt(hi), CX + 6, CY + 20); ctx.fillText(fmt(lo), CX + 6, CY + CH - 8);
+  ctx.fillText(bars[0][0], CX, CY + CH + 26); ctx.textAlign = 'right'; ctx.fillText(bars.at(-1)[0], CX + CW, CY + CH + 26); ctx.textAlign = 'left';
+  // painel lateral
+  const X = 880, last = steps.at(-1) || {}, sm = e.summary || {}, pos = last.pos || 0, v = last.votes || { long: 0, short: 0 };
+  ctx.font = `44px ${P}`; ctx.fillStyle = '#e6edf3'; ctx.fillText(fmt(cl.at(-1)), X, 150);
+  ctx.font = `24px ${P}`; ctx.fillStyle = POS_TXT[pos][1]; ctx.fillText(POS_TXT[pos][0], X, 200);
+  ctx.fillStyle = (sm.pnl_pts || 0) >= 0 ? '#2ee66b' : '#ff4d5e'; ctx.font = `30px ${P}`; ctx.fillText(`${sgn(sm.pnl_pts || 0)} PTS`, X, 255);
+  ctx.font = `16px ${P}`; ctx.fillStyle = '#8a96b3'; ctx.fillText(`R$ ${sgn(sm.brl || 0, 2)} · ${sm.trades || 0} TRADES`, X, 290);
+  const n = (e.team?.names || []).length || 5, need = e.team?.enter || 4;
+  [['COMPRA', v.long, '#3b8cff'], ['VENDA', v.short, '#ff8a3d']].forEach(([t, q, c], k) => {
+    const y = 330 + k * 46; ctx.fillStyle = '#8a96b3'; ctx.font = `14px ${P}`; ctx.fillText(t, X, y + 22);
+    for (let j = 0; j < n; j++) { ctx.fillStyle = j < q ? c : '#26324d'; ctx.fillRect(X + 110 + j * 52, y, 44, 30); }
+    ctx.fillStyle = '#ffd166'; ctx.fillRect(X + 110 + need * 52 - 5, y - 4, 3, 38);
+  });
+  ctx.font = `14px ${P}`; ctx.fillStyle = '#8a96b3'; ctx.fillText('CONTAS-SOMBRA', X, 450);
+  (sm.traders || []).slice(0, 5).forEach((t, j) => { const y = 480 + j * 30; ctx.font = '22px monospace';
+    ctx.fillStyle = TC[j % TC.length]; ctx.fillText(t.name, X, y); ctx.textAlign = 'right'; ctx.fillStyle = t.pnl_pts >= 0 ? '#2ee66b' : '#ff4d5e';
+    ctx.fillText(`${sgn(t.pnl_pts)} pts · ${t.trades}`, w - 28, y); ctx.textAlign = 'left'; });
+  const br = lv.broker; ctx.font = '20px monospace'; ctx.fillStyle = br && !br.algo_trading ? '#ff4d5e' : '#6f7c99';
+  ctx.fillText(br ? `${br.symbol} · ${br.real ? 'CONTA REAL' : 'conta demo'} · ${br.orders_today} ordens hoje · algo ${br.algo_trading ? 'ligado' : 'DESLIGADO'}${br.blocked ? ' · ' + br.blocked : ''}` : (lv.status || ''), 28, h - 24);
+}
+async function livePoll() {
+  let best = null;
+  for (const d of LIVE.dirs) { try { const ix = await getJSON(`${d}/index.json`); if (!best || ix.updated > best.ix.updated) best = { d, ix }; } catch (e) {} }
+  LIVE.ok = !!best && Date.now() / 1000 - best.ix.updated < 600;
+  LIVE.idx = best?.ix || null;
+  const epm = LIVE.idx?.episodes?.at(-1);
+  if (epm && LIVE.ok) { const stamp = `${best.d}/${epm.file}/${LIVE.idx.updated}`;
+    if (stamp !== LIVE.epStamp) { try { LIVE.ep = await getJSON(`${best.d}/${epm.file}`); LIVE.epStamp = stamp; } catch (e) {} } }
+  tvL.draw();
+  if ($('livebox').classList.contains('open')) $('live-c').getContext('2d').drawImage(tvL.c, 0, 0);
+}
+$('live-btn').onclick = () => { $('livebox').classList.add('open'); livePoll(); };
+$('live-close').onclick = () => $('livebox').classList.remove('open');
+$('livebox').onclick = e => { if (e.target.id === 'livebox') $('livebox').classList.remove('open'); };
+addEventListener('keydown', e => { if (e.key === 'Escape') $('livebox').classList.remove('open'); });
+livePoll(); setInterval(livePoll, 5000);
 let provasKey = '';
 function renderProvasTV() {
   const h = index?.team?.history || [], key = JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
@@ -931,7 +1039,7 @@ function sky(hh, mm) {
   scene.background.copy(col); scene.fog.color.copy(col);
   hemi.intensity = .25 + (1 - dark) * .75; hemi.color.set(dark > .5 ? '#7b86c4' : '#dbeaff');
   const ang = Math.PI * Math.min(1, Math.max(0, (m - 360) / 780));
-  sun.position.set(6.5 + Math.cos(ang) * 30, 4 + Math.sin(ang) * 30, -14 + Math.sin(ang) * 10);
+  sun.position.set(9.3 + Math.cos(ang) * 30, 4 + Math.sin(ang) * 30, -14 + Math.sin(ang) * 10);
   sun.intensity = (1 - dark) * 1.7; sun.color.set(dark > .2 ? '#ffb070' : '#fff4dd');
   lamps.forEach(l => (l.intensity = .25 + dark * 1.4));
   W3.bldMats.forEach(mm2 => (mm2.emissiveIntensity = dark * .9));
@@ -1130,6 +1238,7 @@ function loop() {
   // paredes entre a camera e a sala somem
   const cp = camera.position;
   walls.left.visible = cp.x > 0; walls.right.visible = cp.x < W; walls.back.visible = cp.z > 0; walls.front.visible = cp.z < D;
+  walls.right2.visible = cp.x < WT; walls.back2.visible = cp.z > 0; walls.front2.visible = cp.z < D;
   // traders: respirar, digitar, tremer de estresse, pular de alegria
   for (const a of W3.agents) {
     if (a.sitting) {
