@@ -18,7 +18,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from winrl.data import load, split  # noqa: E402
+from winrl.data import CONTEXTO, load, split  # noqa: E402
 from winrl.env import WinDayTradeEnv  # noqa: E402
 from winrl.live import Board  # noqa: E402
 from winrl.team import splits, load_settings, play_day, play_days, probs_fn, seed_team, team  # noqa: E402
@@ -109,8 +109,10 @@ def team_history(s):
 
 def update_data(s):
     print("atualizando dados do MT5...")
-    r = subprocess.run([PY, "scripts/export_rates.py", s.simbolo, s.timeframe], cwd=ROOT, capture_output=True, text=True)
-    print(r.stdout.strip() or r.stderr.strip()[-300:] or "(sem saida)")
+    syms = [s.simbolo] + (list(CONTEXTO.values()) if s.features == "ctx" else [])
+    for sym in syms:
+        r = subprocess.run([PY, "scripts/export_rates.py", sym, s.timeframe], cwd=ROOT, capture_output=True, text=True)
+        print(r.stdout.strip() or r.stderr.strip()[-300:] or "(sem saida)")
 
 
 # ----------------------------------------------------------------------------- modos
@@ -226,6 +228,8 @@ def mode_replay(s):
 
 
 def mode_ao_vivo(s):
+    if s.features == "ctx":
+        raise SystemExit("FEATURES = ctx ainda nao tem fonte ao vivo (dolar/DI/IND); use em treino e replay por enquanto.")
     from winrl.live_team import MT5Feed, SimFeed, run_live
     broker = None
     if s.enviar_ordens:

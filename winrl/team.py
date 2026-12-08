@@ -78,7 +78,7 @@ class Settings:
 def splits(s: "Settings"):
     """Treino / validacao / teste por data, iguais para todo o Emillion (60% estudo, VALIDACAO_FRAC de prova, resto teste)."""
     from .data import load, split
-    return split(load(s.simbolo, s.timeframe), train=0.6, val=s.validacao_frac)
+    return split(load(s.simbolo, s.timeframe, context=s.features == "ctx"), train=0.6, val=s.validacao_frac)
 
 
 def load_settings(path: Path = ROOT / "megazord.ini") -> Settings:
