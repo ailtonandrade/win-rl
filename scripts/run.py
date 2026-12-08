@@ -7,6 +7,7 @@ MODO = ao_vivo  -> os campeoes votam a cada candle novo (MT5 ou pregao simulado)
 import functools
 import http.server
 import json
+import shutil
 import subprocess
 import sys
 import threading
@@ -108,7 +109,7 @@ def team_history(s):
 
 def update_data(s):
     print("atualizando dados do MT5...")
-    r = subprocess.run([PY, "scripts/export_rates.py", s.simbolo, "M1"], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run([PY, "scripts/export_rates.py", s.simbolo, s.timeframe], cwd=ROOT, capture_output=True, text=True)
     print(r.stdout.strip() or r.stderr.strip()[-300:] or "(sem saida)")
 
 
@@ -193,6 +194,13 @@ def publish_progress(board, trs, rnd, s, phase, **extra):
         rows.append({"name": t.name, "phase": pr.get("phase", "na fila"), "steps_done": pr.get("steps_done", 0),
                      "steps_total": pr.get("steps_total", s.passos_por_rodada), "promoted": pr.get("promoted"),
                      "champion_pts_dia": champ.get("pts_dia")})
+    for j, t in enumerate(trs):  # raio-x da rede de cada trader para o telao
+        src = t.dir / "brain.json"
+        if src.exists():
+            try:
+                shutil.copyfile(src, board.dir / f"brain_{j}.json")
+            except OSError:
+                pass
     prog = sum(min(1, r["steps_done"] / max(r["steps_total"], 1)) for r in rows) / max(len(rows), 1)
     prev = board.index.get("team") or {}
     board.set_team({"round": rnd, "phase": phase, "round_progress": prog, "traders": rows,
@@ -227,9 +235,9 @@ def mode_ao_vivo(s):
         broker = MT5Broker(s)   # conta real: so com PERMITIR_CONTA_REAL e confirmacao digitada
     trs, fns = champions(s)
     if s.conectar_mt5:
-        feed = MT5Feed(s.simbolo, allow_real=s.permitir_conta_real)
+        feed = MT5Feed(s.simbolo, allow_real=s.permitir_conta_real, timeframe=s.timeframe)
     else:
-        df = load(s.simbolo)
+        df = load(s.simbolo, s.timeframe)
         feed = SimFeed(df, s.velocidade_simulada)
         # no simulado, o fechamento e o do proprio pregao reproduzido
         s.fechamento = df[df["time"].dt.date == feed.day]["time"].max().strftime("%H:%M")
@@ -254,7 +262,7 @@ if __name__ == "__main__":
         INI = str(Path(sys.argv[1]).resolve())
     s = load_settings(Path(INI))
     (ROOT / "logs").mkdir(exist_ok=True)
-    print(f"EMILLION | modo {s.modo} | {s.traders} traders | entra com {s.votos_para_entrar}, mantem com {s.votos_para_manter}"
+    print(f"EMILLION | modo {s.modo} | {s.timeframe} | {s.traders} traders | entra com {s.votos_para_entrar}, mantem com {s.votos_para_manter}"
           f" | CONECTAR_MT5={s.conectar_mt5} ENVIAR_ORDENS={s.enviar_ordens}")
     start_dashboard(s.porta, s.abrir_navegador, s.pagina, data_dir(s))
     try:

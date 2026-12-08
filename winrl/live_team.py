@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import numpy as np
 import pandas as pd
 
+from .data import TF_MINUTES
 from .env import ACTION_TO_POS, WinDayTradeEnv
 from .team import Settings, TeamRecorder, clone_env, megazord_action
 
@@ -42,9 +43,11 @@ class SimFeed:
 
 
 class MT5Feed:
-    def __init__(self, symbol: str, allow_real=False):
+    def __init__(self, symbol: str, allow_real=False, timeframe="M1"):
         import MetaTrader5 as mt5
+        from .data import TF_MINUTES
         self.mt5, self.symbol = mt5, symbol
+        self.tf, self.secs = getattr(mt5, f"TIMEFRAME_{timeframe}"), 60 * TF_MINUTES[timeframe]
         if not mt5.initialize():
             raise SystemExit(f"Nao conectou no MT5: {mt5.last_error()} (o terminal esta aberto e logado?)")
         acc = mt5.account_info()
@@ -58,13 +61,13 @@ class MT5Feed:
 
     def closed_bars(self):
         mt5 = self.mt5
-        r = mt5.copy_rates_from_pos(self.symbol, mt5.TIMEFRAME_M1, 0, 2500)
+        r = mt5.copy_rates_from_pos(self.symbol, self.tf, 0, 2500)
         tick = mt5.symbol_info_tick(self.symbol)
         if r is None or len(r) == 0 or tick is None:
             return None
         df = pd.DataFrame(r)
         # o ultimo candle ainda esta se formando enquanto o relogio do servidor nao passar do minuto dele
-        df = df[df["time"] + 60 <= tick.time]
+        df = df[df["time"] + self.secs <= tick.time]
         self.server_epoch = int(tick.time)
         self.last_closed_epoch = int(df["time"].iloc[-1]) if len(df) else 0
         df = pd.DataFrame({
@@ -83,7 +86,7 @@ class MT5Feed:
         """Preco agora e o candle de 1 minuto que ainda esta se formando (so para as telas; nao decide nada)."""
         mt5 = self.mt5
         tick = mt5.symbol_info_tick(self.symbol)
-        r = mt5.copy_rates_from_pos(self.symbol, mt5.TIMEFRAME_M1, 0, 1)
+        r = mt5.copy_rates_from_pos(self.symbol, self.tf, 0, 1)
         if tick is None or r is None or len(r) == 0:
             return None
         bar = r[-1]
@@ -92,11 +95,11 @@ class MT5Feed:
         return {"t": to_hm(bar["time"]), "o": float(bar["open"]), "h": max(float(bar["high"]), price),
                 "l": min(float(bar["low"]), price), "c": price, "bid": float(tick.bid), "ask": float(tick.ask),
                 "server": datetime.fromtimestamp(int(tick.time), tz=timezone.utc).strftime("%H:%M:%S"),
-                "forming": int(bar["time"]) + 60 > int(tick.time)}
+                "forming": int(bar["time"]) + self.secs > int(tick.time)}
 
     def is_fresh(self, max_late=90):
         """O ultimo candle fechou agora ha pouco? (evita mandar ordem por candles antigos, ex.: na recuperacao da manha)"""
-        return getattr(self, "server_epoch", 0) - (getattr(self, "last_closed_epoch", 0) + 60) <= max_late
+        return getattr(self, "server_epoch", 0) - (getattr(self, "last_closed_epoch", 0) + self.secs) <= max_late
 
     def server_time(self):
         tick = self.mt5.symbol_info_tick(self.symbol)
@@ -174,7 +177,7 @@ class LiveTeam:
             target = 0
         hh, mm = map(int, self.s.fechamento.split(":"))
         close = last_time.normalize() + pd.Timedelta(hours=hh, minutes=mm)
-        nxt = last_time + pd.Timedelta(minutes=1)
+        nxt = last_time + pd.Timedelta(minutes=TF_MINUTES[self.s.timeframe])
         if nxt > close - pd.Timedelta(minutes=30) and target != 0 and target != b.pos:
             target = 0
         if nxt >= close - pd.Timedelta(minutes=self.s.zerar_antes_min):

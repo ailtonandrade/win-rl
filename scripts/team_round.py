@@ -29,6 +29,7 @@ from stable_baselines3.common.env_util import make_vec_env  # noqa: E402
 from winrl.env import WinDayTradeEnv  # noqa: E402
 from stable_baselines3.common.utils import get_schedule_fn  # noqa: E402
 
+from winrl.brain import BrainCallback  # noqa: E402
 from winrl.team import Trader, load_settings, probs_fn, splits  # noqa: E402
 
 p = argparse.ArgumentParser()
@@ -91,7 +92,8 @@ if reset:
     model.set_random_seed(a.trader * 7919 + a.round)
 
 progress(phase="estudando", steps_done=0, total_timesteps=model.num_timesteps)
-model.learn(total_timesteps=steps, callback=Progress(), reset_num_timesteps=False, progress_bar=False)
+brain = BrainCallback(tr.dir, tr.name, a.round, s.features, {"aprendiz": tr.learner, "campeao": tr.champion})
+model.learn(total_timesteps=steps, callback=[Progress(), brain], reset_num_timesteps=False, progress_bar=False)
 model.save(tr.learner)
 
 # ---------------------------------------------------------------- prova na validacao

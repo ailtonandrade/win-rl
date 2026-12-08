@@ -11,6 +11,7 @@ models/
 team/
 team_teste/
 team_demo/
+team_m5/
 
 # saidas geradas
 logs/

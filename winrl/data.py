@@ -8,13 +8,16 @@ from .synthetic import make_days
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load(source: str) -> pd.DataFrame:
+TF_MINUTES = {"M1": 1, "M5": 5, "M15": 15}
+
+
+def load(source: str, timeframe: str = "M1") -> pd.DataFrame:
     if source in ("random", "momentum"):
         return make_days(240, kind=source, seed=42)
-    df = pd.read_parquet(ROOT / "data" / source.replace("$", "_") / "M1.parquet")
+    df = pd.read_parquet(ROOT / "data" / source.replace("$", "_") / f"{timeframe}.parquet")
     # so pregoes completos (o primeiro do export comeca no meio, o de hoje pode estar aberto)
     size = df.groupby(df["time"].dt.date)["time"].transform("size")
-    return df[size >= 500].reset_index(drop=True)
+    return df[size >= 500 // TF_MINUTES[timeframe]].reset_index(drop=True)
 
 
 def split(df: pd.DataFrame, train=0.6, val=0.15):

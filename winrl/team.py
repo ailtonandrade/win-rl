@@ -37,6 +37,7 @@ class Settings:
     votos_para_entrar: int = 4
     votos_para_manter: int = 2
     simbolo: str = "WIN$N"
+    timeframe: str = "M1"               # M1 ou M5: tempo grafico de treino, prova e ao vivo
     fechamento: str = "18:24"  # horario do ULTIMO candle do pregao
     max_hold: int = 15
     penalidade: float = 5.0
@@ -77,7 +78,7 @@ class Settings:
 def splits(s: "Settings"):
     """Treino / validacao / teste por data, iguais para todo o Emillion (60% estudo, VALIDACAO_FRAC de prova, resto teste)."""
     from .data import load, split
-    return split(load(s.simbolo), train=0.6, val=s.validacao_frac)
+    return split(load(s.simbolo, s.timeframe), train=0.6, val=s.validacao_frac)
 
 
 def load_settings(path: Path = ROOT / "megazord.ini") -> Settings:
@@ -101,6 +102,8 @@ def load_settings(path: Path = ROOT / "megazord.ini") -> Settings:
         else:
             val = raw
         setattr(s, name, val)
+    if s.timeframe not in ("M1", "M5"):
+        raise SystemExit(f"TIMEFRAME invalido: {s.timeframe} (use M1 ou M5)")
     if s.modo not in ("treino", "replay", "ao_vivo"):
         raise SystemExit(f"MODO invalido: {s.modo} (use treino, replay ou ao_vivo)")
     if not 1 <= s.votos_para_manter <= s.votos_para_entrar <= s.traders:

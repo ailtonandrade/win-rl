@@ -59,6 +59,14 @@
   .camctl button { font-size: 18px; padding: 2px 8px; background: #0b1020cc; }
   .camctl button.on { border-color: var(--gold); color: var(--gold); }
   .hint { position: absolute; left: 10px; top: 8px; z-index: 2; font-size: 15px; color: #cfd8ffaa; pointer-events: none; text-shadow: 1px 1px 0 #000; }
+  .neural { display: none; position: fixed; inset: 0; z-index: 20; background: #000c; align-items: center; justify-content: center; padding: 16px; }
+  .neural.open { display: flex; }
+  .neural .nbox { background: var(--panel); border: 2px solid var(--line); border-radius: 4px; width: min(100%, 1600px); padding: 8px; }
+  .neural .nhd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font: 10px var(--pix); color: var(--gold); margin-bottom: 6px; }
+  .neural .nhd #neural-who { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
+  .neural .nhd button.on { border-color: var(--gold); color: var(--gold); }
+  .neural canvas { width: 100%; height: auto; display: block; }
+  .neural .nft { font-size: 13px; color: var(--muted); margin-top: 6px; }
   .banner { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 3; font: 12px var(--pix); text-align: center;
             background: #0b1020ee; border: 2px solid var(--line); padding: 16px 20px; display: none; line-height: 1.8; }
 
@@ -123,7 +131,7 @@
     <span class="meta" id="clock">--</span>
     <span class="scorebox"><span class="score" id="score">0</span> <span class="meta" id="score-unit">pts</span></span>
     <span class="spacer"></span>
-    <div class="ctl"><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
+    <div class="ctl"><button id="neural-btn" title="rede neural de cada trader, ao vivo">🧠 rede</button><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
   </div>
 
   <div class="box scene" id="scene">
@@ -142,6 +150,12 @@
       </div>
     </div>
   </div>
+
+  <div class="neural" id="neural"><div class="nbox">
+    <div class="nhd"><span>🧠 REDE NEURAL · DADOS REAIS DO ESTUDO</span><span id="neural-who"></span><button id="neural-close" title="fechar">×</button></div>
+    <canvas id="neural-c" width="1600" height="700"></canvas>
+    <div class="nft">bolinhas: neuronios (laranja = ativado +, azul = ativado −) · linhas: os pesos mais fortes (verde +, vermelho −) · cada quadro e um candle real que ele acabou de estudar passando pela rede</div>
+  </div></div>
 
   <div class="side">
     <div class="box lb"><h3>RANKING DO DIA</h3><div id="leader"></div></div>
@@ -179,8 +193,10 @@ async function poll() {
       const tn = idx.team.traders.map(x => x.name);
       if (!W3.names || W3.names.join() !== tn.join()) buildTeam(tn);
       renderStudy();
+      neuralShow(true); neuralPoll().then(neuralRedraw);
       return;
     }
+    neuralShow(false);
     const newest = idx.episodes.at(-1);
     if (!newest) return banner(live() ? 'AGUARDANDO O MERCADO' : 'AGUARDANDO O TIME', idx.live?.status || 'rode o run.bat');
     banner(null);
@@ -627,6 +643,111 @@ function drawProvas(ctx, w, h, hist) {
   ctx.textAlign = 'right'; ctx.font = '18px "Press Start 2P", monospace'; ctx.fillStyle = d > 0 ? '#2ee66b' : d < 0 ? '#ff4d5e' : '#8a96b3';
   ctx.fillText(!prv ? '' : d > 0 ? '▲ SUBINDO' : d < 0 ? '▼ CAINDO' : '= IGUAL', w - 16, h - 24); ctx.textAlign = 'left';
 }
+// ---------- telao da rede (modo treino): pesos, ativacoes e metricas REAIS de brain_<j>.json
+const NW = 1600, NH = 700, NET_W = 1010;
+const tvN = canvasTex(NW, NH, drawNeural);
+const NN = { brains: [], sel: 0, auto: true, sample: 0, edgeKey: '', edgeCache: null, lastSwitch: 0 };
+const kb = v => v == null ? '-' : v >= 1048576 ? fmt(v / 1048576, 1) + ' MB' : fmt(v / 1024, 0) + ' KB';
+function netLayout(arch) {
+  const top = 92, bot = NH - 40, xs = [150, 400, 650, 800];
+  return arch.map((n, L) => Array.from({ length: n }, (_, i) => [xs[L], n === 1 ? (top + bot) / 2 : L === 3 ? top + 110 + i * 150 : top + i * (bot - top) / (n - 1)]));
+}
+function drawEdges(b, pos) {
+  const c = document.createElement('canvas'); c.width = NET_W; c.height = NH; const ctx = c.getContext('2d');
+  ctx.globalCompositeOperation = 'lighter';
+  b.edges.forEach((es, L) => {
+    const m = b.peso_max[L] || 1;
+    for (const [i, j, w] of es) {
+      const a = Math.min(1, Math.abs(w) / m), p0 = pos[L][i], p1 = pos[L + 1][j];
+      ctx.strokeStyle = w > 0 ? `rgba(46,230,107,${.02 + a * .22})` : `rgba(255,77,94,${.02 + a * .22})`;
+      ctx.lineWidth = .4 + a * 1.4; ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
+    }
+  });
+  return c;
+}
+function spark(ctx, x, y, w, h, vals, color, label, fmtv) {
+  const v = vals.filter(q => q != null && isFinite(q));
+  ctx.fillStyle = '#0d1b2a'; ctx.fillRect(x, y, w, h);
+  ctx.font = '12px "Press Start 2P", monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText(label, x + 8, y + 20);
+  if (!v.length) { ctx.fillStyle = '#556'; ctx.fillText('aguardando', x + 8, y + h - 12); return; }
+  ctx.font = '16px "Press Start 2P", monospace'; ctx.fillStyle = color; ctx.fillText(fmtv(v.at(-1)), x + 8, y + 44);
+  if (v.length < 2) return;
+  const lo = Math.min(...v), hi = Math.max(...v), rg = hi - lo || 1, y0 = y + 52, hh = h - 60;
+  ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath();
+  v.forEach((q, i) => { const px = x + 8 + i * (w - 16) / (v.length - 1), py = y0 + hh - (q - lo) / rg * hh; i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+  ctx.stroke();
+}
+function drawNeural(ctx, w, h, b, team) {
+  ctx.fillStyle = '#050d18'; ctx.fillRect(0, 0, w, h);
+  if (!b) { ctx.font = '26px "Press Start 2P", monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText('AGUARDANDO A 1A ATUALIZACAO DA REDE', 60, h / 2); return; }
+  const pos = netLayout(b.arch), key = b.name + b.time;
+  if (NN.edgeKey !== key) { NN.edgeCache = drawEdges(b, pos); NN.edgeKey = key; }
+  ctx.drawImage(NN.edgeCache, 0, 0);
+  const s = b.samples[NN.sample % b.samples.length], acts = s.layers;
+  ctx.font = '22px "Press Start 2P", monospace'; ctx.fillStyle = '#ffd166';
+  ctx.fillText(`REDE DE ${b.name.toUpperCase()} · RODADA ${b.round}`, 24, 40);
+  ctx.font = '14px "Press Start 2P", monospace'; ctx.fillStyle = '#8a96b3';
+  ctx.fillText(`${fmt(b.steps)} passos · candle ${NN.sample % b.samples.length + 1}/${b.samples.length} que ele acabou de estudar`, 24, 68);
+  ['ENTRADAS', 'OCULTA 1', 'OCULTA 2', 'ACAO'].forEach((t, L) => { ctx.fillStyle = '#5c6b8a'; ctx.fillText(t, pos[L][0][0] - 40, NH - 12); });
+  acts.forEach((layer, L) => layer.forEach((a, i) => {
+    const [x, y] = pos[L][i], v = Math.max(-1, Math.min(1, L === 0 ? a / 5 : a)), m = Math.abs(v);
+    ctx.fillStyle = v >= 0 ? `rgba(255,170,60,${.3 + m * .7})` : `rgba(80,160,255,${.3 + m * .7})`;
+    ctx.beginPath(); ctx.arc(x, y, L === 0 ? 6 : 3.5 + m * 3.5, 0, 7); ctx.fill(); ctx.strokeStyle = '#050d18'; ctx.lineWidth = 1; ctx.stroke();
+  }));
+  ctx.font = '11px monospace'; ctx.fillStyle = '#6f7c99'; ctx.textAlign = 'right';
+  b.inputs.forEach((n, i) => { if (i % 2 === 0) ctx.fillText(n, pos[0][i][0] - 10, pos[0][i][1] + 4); }); ctx.textAlign = 'left';
+  const best = s.probs.indexOf(Math.max(...s.probs)), OC = ['#cfd8ff', '#3b8cff', '#ff8a3d'];
+  s.probs.forEach((p, i) => {
+    const [x, y] = pos[3][i];
+    ctx.fillStyle = OC[i]; ctx.globalAlpha = .25 + p * .75; ctx.beginPath(); ctx.arc(x, y, 10 + p * 18, 0, 7); ctx.fill(); ctx.globalAlpha = 1;
+    ctx.font = '16px "Press Start 2P", monospace'; ctx.fillStyle = i === best ? OC[i] : '#8a96b3';
+    ctx.fillText(b.outputs[i].toUpperCase(), x + 34, y - 4); ctx.fillText(`${Math.round(p * 100)}%`, x + 34, y + 20);
+  });
+  // painel direito: tamanho e aprendizado
+  const X = NET_W + 20, PW = w - X - 20; let Y = 30;
+  ctx.fillStyle = '#0d1b2a'; ctx.fillRect(X, Y - 10, PW, 236);
+  ctx.font = '16px "Press Start 2P", monospace'; ctx.fillStyle = '#7fd4ff'; ctx.fillText('TAMANHO DO CEREBRO', X + 12, Y + 18);
+  ctx.font = '15px "Press Start 2P", monospace';
+  [[`NEURONIOS`, fmt(b.neuronios)], [`PARAMETROS`, fmt(b.params)], [`  NA DECISAO`, fmt(b.params_politica)],
+   [`PESOS (FLOAT32)`, kb(b.bytes_pesos)], [`ARQ. APRENDIZ`, kb(b.arquivos?.aprendiz)], [`ARQ. CAMPEAO`, kb(b.arquivos?.campeao)]]
+    .forEach(([k, v], i) => { ctx.fillStyle = '#8a96b3'; ctx.fillText(k, X + 12, Y + 52 + i * 26); ctx.textAlign = 'right'; ctx.fillStyle = '#e6edf3'; ctx.fillText(v, X + PW - 12, Y + 52 + i * 26); ctx.textAlign = 'left'; });
+  ctx.font = '11px monospace'; ctx.fillStyle = '#6f7c99'; ctx.fillText('o tamanho e fixo: aprender muda o VALOR dos pesos, nao a quantidade', X + 12, Y + 216);
+  Y += 240;
+  const hs = b.hist || [], cw = (PW - 10) / 2, ch = 110;
+  const ch1 = hs.map(r => r.mudanca?.[0] != null ? r.mudanca.reduce((a, q) => a + q, 0) / r.mudanca.length * 100 : null);
+  spark(ctx, X, Y, cw, ch, ch1, '#b07cff', 'PESOS MUDARAM', v => fmt(v, 2) + '%');
+  spark(ctx, X + cw + 10, Y, cw, ch, hs.map(r => r.pts_dia), '#2ee66b', 'PTS/DIA', v => sgn(v));
+  spark(ctx, X, Y + ch + 10, cw, ch, hs.map(r => r.entropia == null ? null : -r.entropia), '#ffd166', 'INCERTEZA', v => fmt(v, 3));
+  spark(ctx, X + cw + 10, Y + ch + 10, cw, ch, hs.map(r => r.var_explicada), '#7fd4ff', 'PREVE VALOR', v => fmt(v, 2));
+  spark(ctx, X, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.kl), '#ff9aa2', 'PASSO (KL)', v => fmt(v, 4));
+  spark(ctx, X + cw + 10, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.erro_valor), '#ffa94d', 'ERRO VALOR', v => fmt(v, 2));
+  if (team) { const pct = team.round_progress || 0; ctx.fillStyle = '#26324d'; ctx.fillRect(X, h - 30, PW, 14); ctx.fillStyle = '#b07cff'; ctx.fillRect(X, h - 30, PW * pct, 14);
+    ctx.font = '12px "Press Start 2P", monospace'; ctx.fillStyle = '#cfd8ff'; ctx.fillText(`RODADA ${team.round} · ${Math.round(pct * 100)}%`, X, h - 38); }
+}
+function neuralShow(on) {
+  const m = on ? tvN.tex : tvA.tex;
+  if (tvAMesh.material.map !== m) { tvAMesh.material.map = m; tvAMesh.material.needsUpdate = true; }
+}
+function neuralRedraw() {
+  const b = NN.brains[NN.sel];
+  tvN.draw(b, index?.team);
+  if ($('neural').classList.contains('open')) { const c = $('neural-c'); c.getContext('2d').drawImage(tvN.c, 0, 0); }
+}
+async function neuralPoll() {
+  const n = index?.team?.traders?.length || 0;
+  for (let j = 0; j < n; j++) { try { NN.brains[j] = await getJSON(`data/brain_${j}.json`); } catch (e) {} }
+  const now = performance.now();
+  if (NN.auto && now - NN.lastSwitch > 12000) { const have = NN.brains.map((b, j) => b ? j : -1).filter(j => j >= 0);
+    if (have.length) { NN.sel = have[(have.indexOf(NN.sel) + 1) % have.length]; NN.lastSwitch = now; } }
+  $('neural-who').innerHTML = (index?.team?.traders || []).map((t, j) => `<button data-j="${j}" class="${j === NN.sel ? 'on' : ''}">${t.name}</button>`).join('') +
+    `<button data-j="auto" class="${NN.auto ? 'on' : ''}">auto</button>`;
+}
+$('neural-who').onclick = e => { const j = e.target.dataset.j; if (j == null) return; if (j === 'auto') NN.auto = !NN.auto; else { NN.sel = +j; NN.auto = false; } neuralPoll().then(neuralRedraw); };
+$('neural-btn').onclick = () => { $('neural').classList.add('open'); neuralRedraw(); };
+$('neural-close').onclick = () => $('neural').classList.remove('open');
+$('neural').onclick = e => { if (e.target.id === 'neural') $('neural').classList.remove('open'); };
+addEventListener('keydown', e => { if (e.key === 'Escape') $('neural').classList.remove('open'); });
+setInterval(() => { if (!studyMode()) return; NN.sample++; neuralRedraw(); }, 900);
 let provasKey = '';
 function renderProvasTV() {
   const h = index?.team?.history || [], key = JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
