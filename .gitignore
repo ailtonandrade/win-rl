@@ -12,6 +12,7 @@ team/
 team_teste/
 team_demo/
 team_m5/
+team_m5x/
 
 # saidas geradas
 logs/
@@ -21,3 +22,7 @@ dashboard/data_*/
 *.tmp
 /*.log
 /*.err
+
+# estado do painel em tempo de execucao
+dashboard/ativo_*.txt
+dashboard/turnos_*.json

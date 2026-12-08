@@ -62,6 +62,7 @@ class Settings:
     velocidade_simulada: float = 2.0
     porta: int = 8877
     pasta_time: str = "team"
+    nomes_desde: int = 0                # 5 = este time se chama Foxtrot..Juliet (outro turno, outros cerebros)
     abrir_navegador: bool = True
     pagina: str = "escritorio"
 
@@ -113,9 +114,10 @@ def load_settings(path: Path = ROOT / "megazord.ini") -> Settings:
 
 # ----------------------------------------------------------------------------- traders
 class Trader:
-    def __init__(self, idx: int, base: Path = TEAM_DIR):
+    def __init__(self, idx: int, base: Path = TEAM_DIR, name_offset: int = 0):
         self.idx = idx
-        self.name = NAMES[idx] if idx < len(NAMES) else f"T{idx + 1}"
+        k = idx + name_offset
+        self.name = NAMES[k] if k < len(NAMES) else f"T{k + 1}"
         self.dir = base / f"trader_{idx + 1}"
         self.learner = self.dir / "learner.zip"
         self.champion = self.dir / "champion.zip"
@@ -142,7 +144,7 @@ class Trader:
 
 
 def team(s: Settings) -> list[Trader]:
-    return [Trader(i, s.team_dir) for i in range(s.traders)]
+    return [Trader(i, s.team_dir, s.nomes_desde) for i in range(s.traders)]
 
 
 def seed_team(s: Settings, sources: list[Path]) -> list[str]:

@@ -136,7 +136,7 @@
 
   <div class="box scene" id="scene">
     <div class="labels" id="labels"></div>
-    <div class="hint">arraste: girar · roda: zoom · botao direito: mover</div>
+    <div class="hint">WASD: andar · Q/E: subir/descer · Shift: rapido · arraste: girar · roda: zoom</div>
     <div class="camctl"><button id="cam-auto" title="girar sozinho">↻</button><button id="cam-reset" title="voltar a camera">🎥</button></div>
     <div class="banner" id="banner"></div>
     <div class="radio-panel" id="radio">
@@ -180,6 +180,7 @@ const HAIR = ['#3b2314', '#f2d16b', '#1d1d1d', '#a0522d', '#d9d9d9', '#6b3fa0', 
 const SKIN = ['#f1c27d', '#ffdbac', '#c68642', '#e0ac69', '#8d5524', '#f1c27d', '#ffdbac', '#c68642', '#e0ac69', '#8d5524'];
 const fmt = (v, d = 0) => v == null || isNaN(v) ? '-' : Number(v).toLocaleString('pt-BR', { minimumFractionDigits: d, maximumFractionDigits: d });
 const sgn = (v, d = 0) => v == null || isNaN(v) ? '-' : (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
+let pollFails = 0;
 let index = null, ep = null, epId = null, byI = new Map(), p = 0, lastTick = 0, stamp = 0, prev = null;
 const live = () => index && index.mode === 'ao_vivo';
 const studyMode = () => index && index.mode === 'treino' && !!index.team?.traders;
@@ -189,6 +190,7 @@ async function getJSON(u) { const r = await fetch(u + '?t=' + Date.now()); if (!
 async function poll() {
   try {
     const idx = await getJSON('data/index.json');
+    pollFails = 0;
     if (idx.updated === stamp) return;
     stamp = idx.updated; index = idx;
     renderProvasTV();
@@ -197,7 +199,7 @@ async function poll() {
     if (studyMode()) {
       banner(null);
       const tn = idx.team.traders.map(x => x.name);
-      if (!W3.names || W3.names.join() !== tn.join()) buildTeam(tn);
+      if (syncTurnos(idx.team)) return;
       renderStudy();
       neuralShow(true); neuralPoll().then(neuralRedraw);
       return;
@@ -208,7 +210,10 @@ async function poll() {
     banner(null);
     if (live()) { await load(newest.id); return; }
     if (!ep || W3.studying) await load(idx.episodes[0].id);
-  } catch (e) { console.error(e); banner('SEM DADOS', 'rode o run.bat'); }
+  } catch (e) {
+    // troca de time entre rodadas deixa o painel sem dados por alguns segundos: so avisa se durar
+    if (++pollFails >= 8) banner('SEM DADOS', 'o treino nao esta publicando: veja a janela EMILLION treino');
+  }
 }
 function banner(a, b) { $('banner').style.display = a ? 'block' : 'none'; if (a) $('banner').innerHTML = a + '<br><span style="font-size:9px;color:#8a96b3">' + (b || '') + '</span>'; }
 
@@ -529,12 +534,12 @@ function buildDesk(dx, dz, j) {
   cube(g, dx + .1, DESK_H + .33, dz + .14, .3, .08, .16, mat('#ffd166', { emissive: '#ffd166', emissiveIntensity: .5 }), false);
   return { chart, code, scrMat };
 }
-function buildTrader(x, z, j, name) {
-  const root = new THREE.Group(); root.position.set(x, 0, z); team.add(root);
+function buildTrader(x, z, j, name, look = j, parent = team) {
+  const root = new THREE.Group(); root.position.set(x, 0, z); parent.add(root);
   const chair = new THREE.Group(); root.add(chair);
   cube(chair, -.28, 0, -.28, .56, .04, .56, '#222'); cube(chair, -.03, .04, -.03, .06, .36, .06, '#3a3f4a');
   cube(chair, -.27, .4, -.27, .54, .08, .54, '#3a3f4a'); cube(chair, -.26, .48, .2, .52, .55, .08, '#2a2e36');
-  const c = TC[j], skin = SKIN[j], hair = HAIR[j];
+  const c = TC[look % TC.length], skin = SKIN[look % SKIN.length], hair = HAIR[look % HAIR.length];
   const person = new THREE.Group(); root.add(person);           // levanta pra andar; a cadeira fica
   const body = new THREE.Group(); person.add(body);
   const hip = .48;
@@ -550,12 +555,12 @@ function buildTrader(x, z, j, name) {
   cube(head, -.18, .33, -.17, .36, .12, .34, hair); cube(head, -.18, .12, .1, .36, .26, .08, hair);
   [-.08, .08].forEach(ex => cube(head, ex - .03, .22, -.165, .06, .06, .01, '#222', false));
   const mouth = cube(head, -.06, .13, -.165, .12, .025, .01, mat('#7a3b2e'), false);
-  if (j % 2 === 1) { cube(head, -.2, .38, -.03, .4, .04, .06, '#222', false); cube(head, -.21, .17, -.05, .05, .14, .1, '#222', false); cube(head, .16, .17, -.05, .05, .14, .1, '#222', false); }
+  if (look % 2 === 1) { cube(head, -.2, .38, -.03, .4, .04, .06, '#222', false); cube(head, -.21, .17, -.05, .05, .14, .1, '#222', false); cube(head, .16, .17, -.05, .05, .14, .1, '#222', false); }
   const cup = cube(body, .26, hip + .1, -.25, .09, .12, .09, '#ffffff', false); cup.visible = false;
   // rotulos HTML
   const bubble = label(`<div class="bubble"><span class="t">...</span><div class="bar"></div></div>`, () => new THREE.Vector3().setFromMatrixPosition(head.matrixWorld).add(new THREE.Vector3(0, .9, 0)));
   const mood = label(`<div class="mood"></div>`, () => new THREE.Vector3().setFromMatrixPosition(head.matrixWorld).add(new THREE.Vector3(.35, .55, 0)), 'center');
-  const tag = label(`<div class="tag" style="border-color:${c}">${name.toUpperCase()}</div>`, () => new THREE.Vector3(root.position.x, .05, root.position.z + .45), 'top');
+  const tag = label(`<div class="tag" style="border-color:${c}">${name.toUpperCase()}</div>`, () => { const p = new THREE.Vector3().setFromMatrixPosition(person.matrixWorld); return p.set(p.x, .05, p.z + .45); }, 'top');
   const a = { j, name, root, chair, person, body, legs, arms, head, mouth, cup, bubble, mood, tag, sitting: true, want: null, moodState: null, typing: 1, shake: 0, x, z,
               headPos: () => new THREE.Vector3().setFromMatrixPosition(head.matrixWorld).add(new THREE.Vector3(0, .6, 0)) };
   sit(a); return a;
@@ -564,7 +569,7 @@ function sit(a) {
   a.sitting = true; a.person.position.set(0, 0, 0); a.person.rotation.y = 0;
   a.legs.forEach(l => (l.rotation.x = Math.PI / 2)); a.arms.forEach(r => (r.rotation.x = Math.PI / 2.4));
 }
-function buildTeam(names) {
+function buildTeam(names, look0 = 0) {
   while (team.children.length) team.remove(team.children[0]);
   W3.labels.forEach(l => l.el.remove()); W3.labels = [];
   if (W3.qLabel) W3.labels.push(W3.qLabel), $('labels').appendChild(W3.qLabel.el);
@@ -572,7 +577,7 @@ function buildTeam(names) {
   names.forEach((nm, j) => {
     const [dx, dz] = DESKS[j % DESKS.length];
     W3.screens[j] = buildDesk(dx, dz, j);
-    W3.agents[j] = buildTrader(dx + SEAT_DX, dz + DESK_D + .38, j, nm);
+    W3.agents[j] = buildTrader(dx + SEAT_DX, dz + DESK_D + .38, j, nm, j + look0);
   });
   if (index) renderProvasTV();
 }
@@ -856,6 +861,128 @@ $('live-close').onclick = () => $('livebox').classList.remove('open');
 $('livebox').onclick = e => { if (e.target.id === 'livebox') $('livebox').classList.remove('open'); };
 addEventListener('keydown', e => { if (e.key === 'Escape') $('livebox').classList.remove('open'); });
 livePoll(); setInterval(livePoll, 5000);
+// ---------- turnos: o time que nao esta estudando espera na sala de reuniao; na troca, eles trocam de lugar andando
+const benchG = new THREE.Group(); room.add(benchG);
+// lugares em volta da mesa: [x, z, rotacao] (rotacao faz o trader olhar para a mesa)
+const BENCH_SEATS = [0, 1, 2].map(k => [TBL.x - .45, TBL.z + .7 + k * 1.4, -Math.PI / 2])
+  .concat([0, 1].map(k => [TBL.x + TBL.w + .45, TBL.z + 1.4 + k * 1.4, Math.PI / 2]));
+const DOOR = [[W - .35, 7.9], [W + .6, 7.9]];   // passagem entre as salas, no fundo
+const TURNOS = { known: {}, active: null, other: null, otherLast: null };
+const benchSign = canvasTex(512, 160, (ctx, w, h, o) => {
+  ctx.fillStyle = '#10141c'; ctx.fillRect(0, 0, w, h);
+  ctx.font = '18px "Press Start 2P", monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText('ESPERANDO A VEZ', 18, 36);
+  if (!o) { ctx.fillStyle = '#556'; ctx.fillText('SO UM TIME', 18, 90); return; }
+  ctx.font = '22px "Press Start 2P", monospace'; ctx.fillStyle = '#ffd166'; ctx.fillText(o.rotulo, 18, 80);
+  ctx.font = '16px "Press Start 2P", monospace'; ctx.fillStyle = o.last == null ? '#8a96b3' : o.last >= 0 ? '#2ee66b' : '#ff4d5e';
+  ctx.fillText(o.last == null ? 'SEM PROVA AINDA' : `ULTIMA PROVA ${sgn(o.last)} PTS`, 18, 124);
+});
+benchSign.draw(null);
+{ const s = plane(walls.right2, 2.2, .69, new THREE.MeshBasicMaterial({ map: benchSign.tex, toneMapped: false }), WT - .13, 2.3, 4.5, -Math.PI / 2); s.name = 'benchSign'; }
+
+function clearBench() {
+  (W3.bench || []).forEach(a => [a.bubble, a.mood, a.tag].forEach(l => { l.el.remove(); W3.labels = W3.labels.filter(x => x !== l); }));
+  while (benchG.children.length) benchG.remove(benchG.children[0]);
+  W3.bench = [];
+}
+function buildBench(t) {
+  clearBench();
+  if (!t) return;
+  t.nomes.forEach((nm, j) => {
+    const [x, z, ry] = BENCH_SEATS[j % BENCH_SEATS.length];
+    const a = buildTrader(x, z, j, nm, j + (t.desde || 0), benchG);
+    a.root.rotation.y = ry; a.chair.visible = false; a.bubble.hidden = true; a.mood.hidden = true; a.typing = 0;
+    W3.bench.push(a);
+  });
+}
+async function turnosPoll() {
+  try { TURNOS.known = await getJSON(`turnos_${location.port || 80}.json`); } catch (e) { TURNOS.known = {}; }
+  const o = TURNOS.other && TURNOS.known[TURNOS.other];
+  let last = null;
+  if (o) { try { const ix = await getJSON(`${o.dados}/index.json`); last = ix.team?.history?.at(-1)?.mz_pts ?? null; } catch (e) {} }
+  benchSign.draw(o ? { rotulo: o.rotulo, last } : null);
+}
+function otherTurno(pasta) { return Object.keys(TURNOS.known).find(k => k !== pasta) || null; }
+
+// chamado pelo poll do treino: decide se monta, se troca andando ou se esta tudo certo
+function syncTurnos(tm) {
+  const pasta = tm.turno?.pasta || null, names = tm.traders.map(x => x.name), look = tm.turno?.desde || 0;
+  if (W3.swap) return true;
+  if (TURNOS.active && pasta && pasta !== TURNOS.active && W3.agents.length) { startSwap(pasta, names, look); return true; }
+  if (!W3.names || W3.names.join() !== names.join()) buildTeam(names, look);
+  if (pasta !== TURNOS.active || !W3.bench?.length && otherTurno(pasta)) {
+    TURNOS.active = pasta; TURNOS.other = pasta ? otherTurno(pasta) : null;
+    buildBench(TURNOS.other ? TURNOS.known[TURNOS.other] : null); turnosPoll();
+  }
+  return false;
+}
+
+// troca de turno: quem estava nas mesas vai para a sala, quem estava na sala vai para as mesas
+function deskSeat(j) { const [dx, dz] = DESKS[j % DESKS.length]; return [dx + SEAT_DX, dz + DESK_D + .38]; }
+function pathDeskToBench(j, k) {
+  const [x, z] = deskSeat(j), aisle = z < 4 ? 3.55 : 8.45, [bx, bz] = BENCH_SEATS[k];
+  return [[x, z], [x, aisle], [W - .35, aisle], ...(aisle === 3.55 ? [[W - .35, 7.9]] : []), DOOR[1], [bx + (bx < TBL.x ? -.5 : .5), 7.9], [bx + (bx < TBL.x ? -.5 : .5), bz], [bx, bz]];
+}
+function startSwap(pasta, names, look) {
+  const movers = [];
+  const go = (a, path) => {
+    a.root.rotation.y = 0; a.sitting = false;
+    a.legs.forEach(l => (l.rotation.x = 0)); a.arms.forEach(r => (r.rotation.x = 0)); a.bubble.hidden = true; a.mood.hidden = true;
+    movers.push({ a, path, seg: 0, t: 0, done: false });
+  };
+  W3.walk = null;
+  W3.agents.forEach((a, j) => go(a, pathDeskToBench(j, j % BENCH_SEATS.length)));
+  (W3.bench || []).forEach((a, k) => go(a, pathDeskToBench(k, k).reverse()));
+  W3.swap = { movers, pasta, names, look, t0: performance.now() };
+  feed(`TROCA DE TURNO: ${TURNOS.known[pasta]?.rotulo || pasta} vai estudar`, 'info');
+}
+function stepSwap(dt) {
+  const sw = W3.swap; if (!sw) return;
+  let all = true;
+  for (const m of sw.movers) {
+    if (m.done) continue; all = false;
+    const [x0, z0] = m.path[m.seg], [x1, z1] = m.path[m.seg + 1], len = Math.hypot(x1 - x0, z1 - z0) || .01;
+    m.t += dt * 1.7 / len;
+    if (m.t >= 1) { m.t = 0; m.seg++; if (m.seg >= m.path.length - 1) { m.done = true; m.a.person.visible = false; continue; } }
+    const x = x0 + (x1 - x0) * Math.min(m.t, 1), z = z0 + (z1 - z0) * Math.min(m.t, 1);
+    m.a.person.position.set(x - m.a.root.position.x, 0, z - m.a.root.position.z);
+    m.a.person.rotation.y = Math.atan2(-(x1 - x0), -(z1 - z0));
+    const s = Math.sin(performance.now() / 110 + m.a.j) * .6;
+    m.a.legs[0].rotation.x = s; m.a.legs[1].rotation.x = -s; m.a.arms[0].rotation.x = -s * .7; m.a.arms[1].rotation.x = s * .7;
+  }
+  if (all || performance.now() - sw.t0 > 30000) {
+    W3.swap = null;
+    TURNOS.active = sw.pasta; TURNOS.other = otherTurno(sw.pasta);
+    buildTeam(sw.names, sw.look);
+    buildBench(TURNOS.other ? TURNOS.known[TURNOS.other] : null); turnosPoll();
+    if (index && studyMode()) renderStudy();
+  }
+}
+turnosPoll(); setInterval(turnosPoll, 15000);
+
+// ---------- WASD: anda com a camera pela sala (Q/E sobe e desce, Shift corre)
+const KEYS = new Set();
+addEventListener('keydown', e => { if (e.target.closest?.('input, textarea')) return; const k = e.key.toLowerCase();
+  if ('wasdqe'.includes(k) || k.startsWith('arrow') || k === 'shift') { KEYS.add(k); if (k.startsWith('arrow')) e.preventDefault(); } });
+addEventListener('keyup', e => KEYS.delete(e.key.toLowerCase()));
+addEventListener('blur', () => KEYS.clear());
+const _fw = new THREE.Vector3(), _rt = new THREE.Vector3(), _mv = new THREE.Vector3();
+function stepKeys(dt) {
+  if (!KEYS.size) return;
+  _fw.subVectors(controls.target, camera.position).setY(0).normalize();
+  _rt.crossVectors(_fw, camera.up).normalize();
+  _mv.set(0, 0, 0);
+  if (KEYS.has('w') || KEYS.has('arrowup')) _mv.add(_fw);
+  if (KEYS.has('s') || KEYS.has('arrowdown')) _mv.sub(_fw);
+  if (KEYS.has('d') || KEYS.has('arrowright')) _mv.add(_rt);
+  if (KEYS.has('a') || KEYS.has('arrowleft')) _mv.sub(_rt);
+  if (KEYS.has('e')) _mv.y += 1;
+  if (KEYS.has('q')) _mv.y -= 1;
+  if (!_mv.lengthSq()) return;
+  _mv.normalize().multiplyScalar(dt * (KEYS.has('shift') ? 9 : 3));
+  if (controls.target.y + _mv.y < 0) _mv.y = -controls.target.y;
+  camera.position.add(_mv); controls.target.add(_mv);
+  zoomTarget = null; if (controls.autoRotate) { controls.autoRotate = false; $('cam-auto').classList.remove('on'); }
+}
 let provasKey = '';
 function renderProvasTV() {
   const h = index?.team?.history || [], key = JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
@@ -1076,7 +1203,7 @@ function stepWalk(dt) {
 }
 function endWalk() { const a = W3.walk.a; sit(a); a.bubble.hidden = false; a.mood.hidden = false; W3.walk = null; W3.nextWalk = performance.now() + 8000 + Math.random() * 12000; }
 function maybeWalk(now) {
-  if (W3.walk || !W3.agents.length) return;
+  if (W3.walk || W3.swap || !W3.agents.length) return;
   if (!W3.nextWalk) W3.nextWalk = now + 5000 + Math.random() * 6000;
   if (now < W3.nextWalk) return;
   const st = ep && !studyMode() ? byI.get(Math.min(p, ep.bars.length - 1)) : null;
@@ -1267,7 +1394,7 @@ function loop() {
     const q = W3.confetti[i]; q.t += dt; q.v.y -= 9 * dt; q.m.position.addScaledVector(q.v, dt); q.m.rotation.x += dt * 8; q.m.rotation.y += dt * 6;
     if (q.t > 1.6 || q.m.position.y < 0) { scene.remove(q.m); W3.confetti.splice(i, 1); }
   }
-  maybeWalk(now); stepWalk(dt);
+  maybeWalk(now); stepWalk(dt); stepSwap(dt); stepKeys(dt);
   // replay: avanca sozinho e passa pro proximo pregao
   if (ep && index?.mode === 'replay' && !studyMode() && now - lastTick >= 1000 / REPLAY_SPEED) {
     const adv = Math.max(1, Math.floor((now - lastTick) / (1000 / REPLAY_SPEED))); lastTick = now;

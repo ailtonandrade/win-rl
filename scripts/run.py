@@ -4,13 +4,11 @@ MODO = treino   -> os traders do time continuam estudando, rodada apos rodada (C
 MODO = replay   -> os campeoes jogam os ultimos pregoes do historico, para assistir
 MODO = ao_vivo  -> os campeoes votam a cada candle novo (MT5 ou pregao simulado). So painel, sem ordens.
 """
-import functools
-import http.server
 import json
 import shutil
+import socket
 import subprocess
 import sys
-import threading
 import time
 import webbrowser
 from pathlib import Path
@@ -36,29 +34,28 @@ def data_dir(s):
     return ROOT / "dashboard" / (f"{name}_ao_vivo" if s.modo == "ao_vivo" else name)
 
 
+def port_busy(port: int) -> bool:
+    with socket.socket() as sk:
+        sk.settimeout(.5)
+        return sk.connect_ex(("127.0.0.1", port)) == 0
+
+
 def start_dashboard(port: int, open_browser=True, page="escritorio", data=None):
+    """O servidor roda em processo proprio (scripts/painel.py) e sobrevive ao fim de cada rodada;
+    aqui so apontamos para a pasta de dados deste time."""
     data = data or ROOT / "dashboard" / "data"
-
-    class Quiet(http.server.SimpleHTTPRequestHandler):
-        def translate_path(self, path):
-            clean = path.split("?", 1)[0].split("#", 1)[0]
-            if clean.startswith("/data/"):
-                return str(data / clean[len("/data/"):])
-            return super().translate_path(path)
-
-        def end_headers(self):
-            self.send_header("Cache-Control", "no-store")
-            super().end_headers()
-
-        def log_message(self, *a):
-            pass
-
-    try:
-        srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), functools.partial(Quiet, directory=str(ROOT / "dashboard")))
-    except OSError:
-        print(f"(painel ja estava rodando na porta {port})")
+    (ROOT / "dashboard" / f"ativo_{port}.txt").write_text(data.name, encoding="utf-8")
+    if port_busy(port):
+        print(f"(painel ja estava rodando na porta {port}, agora mostrando {data.name})")
     else:
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        log = open(ROOT / "logs" / f"painel_{port}.log", "a")
+        subprocess.Popen([PY, "-u", "scripts/painel.py", str(port)], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, creationflags=flags, close_fds=True)
+        for _ in range(40):
+            if port_busy(port):
+                break
+            time.sleep(.25)
     url = f"http://localhost:{port}/{'time' if page == 'painel' else 'escritorio'}.html"
     print(f"Escritorio: http://localhost:{port}/escritorio.html")
     print(f"Painel:     http://localhost:{port}/time.html")
@@ -116,8 +113,25 @@ def update_data(s):
 
 
 # ----------------------------------------------------------------------------- modos
+def turno(s):
+    return {"pasta": s.pasta_time, "dados": data_dir(s).name, "desde": s.nomes_desde,
+            "rotulo": "COM CONTEXTO" if s.features == "ctx" else "SO GRAFICO"}
+
+
+def register_turno(s, trs):
+    """dashboard/turnos_<porta>.json: os times que se revezam nesta porta, para o escritorio mostrar quem espera."""
+    f = ROOT / "dashboard" / f"turnos_{s.porta}.json"
+    try:
+        known = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        known = {}
+    known[s.pasta_time] = {**turno(s), "nomes": [t.name for t in trs], "visto": time.time()}
+    f.write_text(json.dumps(known, indent=1), encoding="utf-8")
+
+
 def mode_treino(s):
     trs = ensure_team(s, need_champions=False)
+    register_turno(s, trs)
     board = Board("treino", "Emillion treinando", {**s.env.to_dict(), "traders": s.traders}, data_dir=data_dir(s))
     hist = team_history(s)
     rnd = (hist[-1]["round"] + 1) if hist else 1
@@ -205,7 +219,7 @@ def publish_progress(board, trs, rnd, s, phase, **extra):
                 pass
     prog = sum(min(1, r["steps_done"] / max(r["steps_total"], 1)) for r in rows) / max(len(rows), 1)
     prev = board.index.get("team") or {}
-    board.set_team({"round": rnd, "phase": phase, "round_progress": prog, "traders": rows,
+    board.set_team({"round": rnd, "phase": phase, "round_progress": prog, "traders": rows, "turno": turno(s),
                     "last_eval": extra.get("last_eval", prev.get("last_eval")), "history": history_rows(s)})
 
 

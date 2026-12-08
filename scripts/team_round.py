@@ -41,7 +41,7 @@ a = p.parse_args()
 
 torch.set_num_threads(1)
 s = load_settings(Path(a.ini))
-tr = Trader(a.trader, s.team_dir)
+tr = Trader(a.trader, s.team_dir, s.nomes_desde)
 tr.dir.mkdir(parents=True, exist_ok=True)
 steps = a.steps or s.passos_por_rodada
 
