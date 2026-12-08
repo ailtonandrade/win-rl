@@ -1,5 +1,8 @@
-# ambiente Python
+# ambiente Python (o instalar.bat cria tudo dentro da pasta)
 .venv/
+.python/
+.uv/
+mt5_path.txt
 __pycache__/
 *.pyc
 

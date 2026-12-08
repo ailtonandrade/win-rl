@@ -2,7 +2,7 @@
 
 O run.py sobe este servidor na primeira vez e depois so aponta qual pasta de dados ele deve mostrar
 (dashboard/ativo_<porta>.txt), entao trocar de time entre rodadas nao derruba a pagina.
-Uso: python scripts/painel.py PORTA
+Uso: python scripts/painel.py PORTA [HOST]
 """
 import functools
 import http.server
@@ -27,6 +27,14 @@ def data_dir(port: int) -> Path:
 
 class Quiet(http.server.SimpleHTTPRequestHandler):
     port = 0
+
+    def do_GET(self):
+        if self.path.split("?", 1)[0] in ("", "/"):  # a raiz vai direto para o escritorio
+            self.send_response(302)
+            self.send_header("Location", "/escritorio.html")
+            self.end_headers()
+            return
+        super().do_GET()
 
     def translate_path(self, path):
         clean = path.split("?", 1)[0].split("#", 1)[0]
