@@ -50,6 +50,10 @@ def lan_ip() -> str | None:
         return None
 
 
+# o estudo usa a CPU inteira; em prioridade baixa o Windows atende antes o navegador e o resto do PC
+LOW_PRIORITY = subprocess.BELOW_NORMAL_PRIORITY_CLASS if sys.platform == "win32" else 0
+
+
 def start_dashboard(port: int, open_browser=True, page="escritorio", data=None, rede=False):
     """O servidor roda em processo proprio (scripts/painel.py) e sobrevive ao fim de cada rodada;
     aqui so apontamos para a pasta de dados deste time."""
@@ -158,7 +162,8 @@ def mode_treino(s):
             (t.dir / "progress.json").unlink(missing_ok=True)
             log = open(ROOT / "logs" / f"team_r{rnd}_{t.name}.log", "w")
             procs.append(subprocess.Popen([PY, "-W", "ignore", "scripts/team_round.py", "--trader", str(t.idx),
-                                           "--round", str(rnd), "--ini", INI], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT))
+                                           "--round", str(rnd), "--ini", INI], cwd=ROOT, stdout=log, stderr=subprocess.STDOUT,
+                                          creationflags=LOW_PRIORITY))
         try:
             while any(p.poll() is None for p in procs):
                 publish_progress(board, trs, rnd, s, "estudando")
