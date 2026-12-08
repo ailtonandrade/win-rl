@@ -26,7 +26,7 @@ from stable_baselines3 import PPO  # noqa: E402
 from stable_baselines3.common.callbacks import BaseCallback  # noqa: E402
 from stable_baselines3.common.env_util import make_vec_env  # noqa: E402
 
-from winrl.env import WinDayTradeEnv  # noqa: E402
+from winrl.env import WinDayTradeEnv, big_loss_charge  # noqa: E402
 from stable_baselines3.common.utils import get_schedule_fn  # noqa: E402
 
 from winrl.brain import BrainCallback  # noqa: E402
@@ -103,14 +103,19 @@ all_days = [d for d, _, _ in val.days]
 
 
 def score(path):
-    """Resultado na validacao: total e o PnL de cada pregao (para comparar dia a dia)."""
+    """Resultado na validacao: total e a nota de cada pregao (para comparar dia a dia).
+
+    A nota do dia e o PnL menos a mesma cobranca de perdas grandes do aprendizado, para a promocao
+    premiar o que o treino pede: lucro sem caudas."""
     f = probs_fn(PPO.load(path, device="cpu"))
     r = val.run_policy(lambda o: int(np.argmax(f(o))))
     df = r.frame()
-    daily = df.groupby("day")["pts"].sum() if len(df) else pd.Series(dtype=float)
+    if len(df):
+        df["nota"] = df["pts"] - df["pts"].map(lambda p: big_loss_charge(p, s.env))
+    daily = df.groupby("day")["nota"].sum() if len(df) else pd.Series(dtype=float)
     daily = np.array([float(daily.get(d, 0.0)) for d in all_days])
-    pts = float(daily.sum())
-    return {"pts": round(pts, 1), "trades": len(df), "pts_dia": round(pts / len(all_days), 1),
+    pts = float(df["pts"].sum()) if len(df) else 0.0
+    return {"pts": round(pts, 1), "nota": round(float(daily.sum()), 1), "trades": len(df), "pts_dia": round(pts / len(all_days), 1),
             "acerto": round(float((df["pts"] > 0).mean()), 3) if len(df) else None}, daily
 
 
@@ -120,7 +125,8 @@ if tr.champion.exists():
     diff = l_daily - c_daily
     sd = diff.std(ddof=1) if len(diff) > 1 else 0.0
     t_stat = float(diff.mean() / (sd / np.sqrt(len(diff)))) if sd > 0 else 0.0
-    promoted = bool(diff.mean() > 0 and t_stat >= s.promocao_t_min)
+    # a nota pune perdas grandes: sem exigir lucro real, ficar parado (nota 0) ganharia de um campeao arriscado
+    promoted = bool(diff.mean() > 0 and t_stat >= s.promocao_t_min and learner["pts"] > 0)
 else:
     champion, diff, t_stat, promoted = None, np.zeros(len(all_days)), None, True
 if promoted:

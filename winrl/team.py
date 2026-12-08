@@ -42,6 +42,8 @@ class Settings:
     fechamento: str = "18:24"  # horario do ULTIMO candle do pregao
     max_hold: int = 15
     penalidade: float = 5.0
+    perda_grande_pts: float = 0.0       # perdas alem disto pesam mais no aprendizado e na promocao
+    peso_perda_grande: float = 0.0      # 1.0 = o excesso conta em dobro; 0 = desligado
     min_hold: int = 0
     features: str = "full"
     rede: list = field(default_factory=lambda: [128, 128])
@@ -74,7 +76,8 @@ class Settings:
     @property
     def env(self) -> EnvConfig:
         return EnvConfig(feature_set=self.features, trade_penalty=self.penalidade,
-                         min_hold=self.min_hold, max_hold=self.max_hold)
+                         min_hold=self.min_hold, max_hold=self.max_hold,
+                         big_loss_pts=self.perda_grande_pts, big_loss_weight=self.peso_perda_grande)
 
 
 def splits(s: "Settings"):

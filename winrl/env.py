@@ -14,6 +14,11 @@ Contra overtrading (EnvConfig):
 - trade_penalty: pontos a mais cobrados SO no reward a cada entrada (nao entra no PnL);
 - min_hold: candles minimos em posicao antes de poder sair ou virar (o fim do dia ainda zera);
 - max_hold: candles maximos em posicao; ao atingir, zera na abertura seguinte ("tempo max").
+
+Contra perdas grandes (EnvConfig):
+- big_loss_pts / big_loss_weight: quando um trade fecha perdendo mais que big_loss_pts, o excesso
+  e cobrado de novo no reward, multiplicado por big_loss_weight (so no aprendizado, nao no PnL).
+  O lucro medio nao paga as caudas: -1600 num trade pesa mais que 16 trades de -100.
 """
 from dataclasses import asdict, dataclass
 
@@ -33,9 +38,18 @@ class EnvConfig:
     trade_penalty: float = 0.0
     min_hold: int = 0
     max_hold: int = 0  # 0 = sem limite; >0 = zera sozinho apos N candles (mantem o scalp curto)
+    big_loss_pts: float = 0.0
+    big_loss_weight: float = 0.0  # 0 = desligado
 
     def to_dict(self):
         return asdict(self)
+
+
+def big_loss_charge(pts: float, config: EnvConfig) -> float:
+    """Pontos extras cobrados no aprendizado pela parte da perda que passa de big_loss_pts."""
+    if config.big_loss_weight <= 0:
+        return 0.0
+    return config.big_loss_weight * max(0.0, -pts - config.big_loss_pts)
 
 
 class WinDayTradeEnv(gym.Env):
@@ -86,6 +100,7 @@ class WinDayTradeEnv(gym.Env):
         t.exit_time, t.exit, t.reason = self.time.iloc[j], price, reason
         t.pts = t.side * (price - t.entry) - 2 * self.costs.per_side
         self.trades.append(t)
+        self._risk += big_loss_charge(t.pts, self.config)
         self.pos, self.cur, self.entry, self.bars_in_pos = 0, None, 0.0, 0
 
     # ---------------------------------------------------------------- gym api
@@ -99,7 +114,7 @@ class WinDayTradeEnv(gym.Env):
             k = self._next_day % len(self.days)
             self._next_day += 1
         self.day, self.i, self.end = self.days[k]
-        self.pos, self.entry, self.bars_in_pos, self.cur = 0, 0.0, 0, None
+        self.pos, self.entry, self.bars_in_pos, self.cur, self._risk = 0, 0.0, 0, None, 0.0
         return self._obs(), {"day": str(self.day)}
 
     def step(self, action):
@@ -116,6 +131,7 @@ class WinDayTradeEnv(gym.Env):
         pnl = self.pos * (self.o[j] - self.c[i])  # gap entre o fechamento e a proxima abertura
         cost = self.costs.per_side * abs(target - self.pos)
         penalty = self.config.trade_penalty if target != 0 and target != self.pos else 0.0
+        self._risk = 0.0
         if target != self.pos:
             if self.pos != 0:
                 self._close(j, self.o[j], "tempo max" if timed_out else "agente")
@@ -131,8 +147,8 @@ class WinDayTradeEnv(gym.Env):
             cost += self.costs.per_side
             self._close(j, self.c[j], "fim do dia")
 
-        reward = (pnl - cost - penalty) * self.reward_scale
-        info = {"pnl_pts": pnl - cost, "gross_pts": pnl, "cost_pts": cost, "penalty_pts": penalty,
+        reward = (pnl - cost - penalty - self._risk) * self.reward_scale
+        info = {"pnl_pts": pnl - cost, "gross_pts": pnl, "cost_pts": cost, "penalty_pts": penalty, "risk_pts": self._risk,
                 "pos": self.pos, "timed_out": bool(timed_out)}
         return self._obs(), float(reward), terminated, False, info
 
