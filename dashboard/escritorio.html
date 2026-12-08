@@ -65,7 +65,7 @@
   .neural .nhd { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font: 10px var(--pix); color: var(--gold); margin-bottom: 6px; }
   .neural .nhd #neural-who { display: flex; gap: 4px; flex-wrap: wrap; flex: 1; }
   .neural .nhd button.on { border-color: var(--gold); color: var(--gold); }
-  .neural canvas { width: 100%; height: auto; display: block; }
+  .neural canvas { width: 100%; height: auto; display: block; margin: 0 auto; }
   .neural .nft { font-size: 13px; color: var(--muted); margin-top: 6px; }
   .banner { position: absolute; left: 50%; top: 45%; transform: translate(-50%, -50%); z-index: 3; font: 12px var(--pix); text-align: center;
             background: #0b1020ee; border: 2px solid var(--line); padding: 16px 20px; display: none; line-height: 1.8; }
@@ -131,12 +131,12 @@
     <span class="meta" id="clock">--</span>
     <span class="scorebox"><span class="score" id="score">0</span> <span class="meta" id="score-unit">pts</span></span>
     <span class="spacer"></span>
-    <div class="ctl"><button id="neural-btn" title="rede neural de cada trader, ao vivo">🧠 rede</button><button id="live-btn" title="TV da sala de reuniao: Emillion na demo">📺 ao vivo</button><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
+    <div class="ctl"><a class="btn" href="time.html" title="graficos, rodadas e pregoes anteriores">📊 painel</a></div>
   </div>
 
   <div class="box scene" id="scene">
     <div class="labels" id="labels"></div>
-    <div class="hint">WASD: andar · Q/E: subir/descer · Shift: rapido · arraste: girar · roda: zoom</div>
+    <div class="hint">WASD: andar · Q/E: subir/descer · Shift: rapido · arraste: girar · roda: zoom · clique numa TV: tela cheia</div>
     <div class="camctl"><button id="cam-auto" title="girar sozinho">↻</button><button id="cam-reset" title="voltar a camera">🎥</button></div>
     <div class="banner" id="banner"></div>
     <div class="radio-panel" id="radio">
@@ -151,16 +151,10 @@
     </div>
   </div>
 
-  <div class="neural" id="neural"><div class="nbox">
-    <div class="nhd"><span>🧠 REDE NEURAL · DADOS REAIS DO ESTUDO</span><span id="neural-who"></span><button id="neural-close" title="fechar">×</button></div>
-    <canvas id="neural-c" width="1600" height="700"></canvas>
-    <div class="nft">bolinhas: neuronios (laranja = ativado +, azul = ativado −) · linhas: os pesos mais fortes (verde +, vermelho −) · cada quadro e um candle real que ele acabou de estudar passando pela rede</div>
-  </div></div>
-
-  <div class="neural" id="livebox"><div class="nbox" style="width:min(100%,1280px)">
-    <div class="nhd"><span>📺 SALA DE REUNIAO · EMILLION NA CONTA DEMO</span><span style="flex:1"></span><button id="live-close" title="fechar">×</button></div>
-    <canvas id="live-c" width="1280" height="720"></canvas>
-    <div class="nft">mercado aberto: tempo real (janela "EMILLION demo"). Fechado: o ultimo pregao. Faixas azul/laranja = Emillion comprado/vendido.</div>
+  <div class="neural" id="tvbox"><div class="nbox">
+    <div class="nhd"><span id="tv-title"></span><span id="neural-who"></span><button id="tv-close" title="fechar (Esc)">×</button></div>
+    <canvas id="tv-c"></canvas>
+    <div class="nft" id="tv-ft"></div>
   </div></div>
 
   <div class="side">
@@ -300,7 +294,7 @@ function cube(parent, x, y, z, w, h, d, m, shadow = true) {
 function canvasTex(w, h, draw) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
   const ctx = c.getContext('2d'); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4; const o = { c, ctx, tex, draw: (...a) => { draw(ctx, w, h, ...a); tex.needsUpdate = true; } };
+  tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); const o = { c, ctx, tex, draw: (...a) => { draw(ctx, w, h, ...a); tex.needsUpdate = true; } };
   return o;
 }
 function plane(parent, w, h, m, x, y, z, ry = 0) {
@@ -418,7 +412,7 @@ cube(walls.left, .02, 1.25, 1.1, .12, 2.95, 6.45, '#1b1b1b');
 const tvAMesh = plane(walls.left, 6.25, 2.75, new THREE.MeshBasicMaterial({ map: tvA.tex, toneMapped: false }), .15, 2.725, 4.325, Math.PI / 2);
 const tvB = canvasTex(512, 384, drawProvas);
 cube(walls.back, 5.92, 1.4, .02, 3.25, 2.55, .12, '#1b1b1b');
-plane(walls.back, 3.1, 2.4, new THREE.MeshBasicMaterial({ map: tvB.tex, toneMapped: false }), 7.545, 2.675, .15);
+const tvBMesh = plane(walls.back, 3.1, 2.4, new THREE.MeshBasicMaterial({ map: tvB.tex, toneMapped: false }), 7.545, 2.675, .15);
 // relogio
 const clockT = canvasTex(128, 128, (ctx, w, h, hh = 10, mm = 10) => {
   ctx.clearRect(0, 0, w, h); ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(64, 64, 60, 0, 7); ctx.fill();
@@ -658,7 +652,7 @@ function drawProvas(ctx, w, h, hist) {
 // ---------- telao da rede (modo treino): pesos, ativacoes e metricas REAIS de brain_<j>.json
 // A animacao so encena o que esta no arquivo: cada candle estudado (samples) passa pela rede camada a
 // camada; o pulso de cada ligacao tem a forca real ativacao_origem x peso, e a decisao e o probs real.
-const NW = 1600, NH = 700, NET_W = 1010, SAMPLE_MS = 2600, NFPS = 25;
+const NW = 1600, NH = 700, NET_W = 1010, SAMPLE_MS = 3200, NFPS = 25;
 const tvN = canvasTex(NW, NH, drawNeural);
 const NN = { brains: [], sel: 0, auto: true, edgeKey: '', edgeCache: null, lastSwitch: 0, t0: performance.now(), lastDraw: 0,
   seen: {}, fx: [], steps: 0, stepsName: '', switchT: 0, flashT: -1e9, pulses: null, pulseKey: '' };
@@ -672,44 +666,44 @@ function glowSprite(rgb) {
   r.addColorStop(0, `rgba(${rgb},1)`); r.addColorStop(.25, `rgba(${rgb},.55)`); r.addColorStop(1, `rgba(${rgb},0)`);
   g.fillStyle = r; g.fillRect(0, 0, 64, 64); return c;
 }
-const GL = { pos: glowSprite('255,170,60'), neg: glowSprite('80,160,255'), up: glowSprite('46,230,107'), dn: glowSprite('255,77,94'), gold: glowSprite('255,209,102') };
-// fases do candle na rede (fracao do SAMPLE_MS): entradas acendem, 3 ondas de ligacoes, decisao
-const PH = { in: [0, .12], e: [[.12, .38], [.38, .62], [.62, .80]], lit: [.12, .38, .62, .80], stamp: .84 };
+const GL = { pos: glowSprite('34,211,238'), neg: glowSprite('217,70,239'), up: glowSprite('103,232,249'), dn: glowSprite('232,121,249'), gold: glowSprite('224,242,254') };
 function netLayout(arch) {
   const top = 92, bot = NH - 40, xs = [150, 400, 650, 800];
   return arch.map((n, L) => Array.from({ length: n }, (_, i) => [xs[L], n === 1 ? (top + bot) / 2 : L === 3 ? top + 110 + i * 150 : top + i * (bot - top) / (n - 1)]));
 }
-function drawEdges(b, pos) {
-  const c = document.createElement('canvas'); c.width = NET_W; c.height = NH; const ctx = c.getContext('2d');
-  ctx.globalCompositeOperation = 'lighter';
+function drawEdges(b, pos, k = 1) {
+  const c = document.createElement('canvas'); c.width = Math.round(NET_W * k); c.height = Math.round(NH * k); const ctx = c.getContext('2d');
+  ctx.scale(k, k); ctx.globalCompositeOperation = 'lighter';
   b.edges.forEach((es, L) => {
     const m = b.peso_max[L] || 1;
     for (const [i, j, w] of es) {
       const a = Math.min(1, Math.abs(w) / m), p0 = pos[L][i], p1 = pos[L + 1][j];
-      ctx.strokeStyle = w > 0 ? `rgba(46,230,107,${.015 + a * .12})` : `rgba(255,77,94,${.015 + a * .12})`;
+      ctx.strokeStyle = w > 0 ? `rgba(34,211,238,${.015 + a * .12})` : `rgba(217,70,239,${.015 + a * .12})`;
       ctx.lineWidth = .4 + a * 1.2; ctx.beginPath(); ctx.moveTo(p0[0], p0[1]); ctx.lineTo(p1[0], p1[1]); ctx.stroke();
     }
   });
   return c;
 }
 // forca real de cada ligacao neste candle: ativacao da origem x peso, normalizada por camada
-function samplePulses(b, k) {
-  const s = b.samples[k];
+// forca real de cada ligacao no candle q: ativacao da origem x peso, normalizada por camada
+function sampleContrib(b, q) {
+  const s = b.samples[q];
   return b.edges.map((es, L) => {
-    const src = s.layers[L], sc = L === 0 ? .2 : 1;
-    const raw = es.map(([i, j, w]) => [i, j, (src[i] || 0) * sc * w]);
-    const m = Math.max(1e-9, ...raw.map(r => Math.abs(r[2])));
-    return raw.map(([i, j, c]) => [i, j, c / m]).filter(r => Math.abs(r[2]) > .12);
+    const src = s.layers[L], sc = L === 0 ? .2 : 1, out = new Float32Array(es.length);
+    let m = 1e-9;
+    es.forEach(([i, , w], e) => { out[e] = (src[i] || 0) * sc * w; m = Math.max(m, Math.abs(out[e])); });
+    for (let e = 0; e < out.length; e++) out[e] /= m;
+    return out;
   });
 }
 function spark(ctx, x, y, w, h, vals, color, label, fmtv) {
   const v = vals.filter(q => q != null && isFinite(q));
-  ctx.fillStyle = '#0d1b2a'; ctx.fillRect(x, y, w, h);
-  ctx.font = PX(12); ctx.fillStyle = '#8a96b3'; ctx.fillText(label, x + 8, y + 20);
-  if (!v.length) { ctx.fillStyle = '#556'; ctx.fillText('aguardando', x + 8, y + h - 12); return; }
+  ctx.fillStyle = '#0b1220'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1; ctx.strokeRect(x + .5, y + .5, w - 1, h - 1);
+  ctx.font = PX(12); ctx.fillStyle = '#94a3b8'; ctx.fillText(label, x + 8, y + 20);
+  if (!v.length) { ctx.fillStyle = '#475569'; ctx.fillText('aguardando', x + 8, y + h - 12); return; }
   const up = v.length > 1 ? v.at(-1) - v.at(-2) : 0;
   ctx.font = PX(16); ctx.fillStyle = color; ctx.fillText(fmtv(v.at(-1)), x + 8, y + 44);
-  if (up) { ctx.font = PX(11); ctx.fillStyle = up > 0 ? '#2ee66b' : '#ff4d5e'; ctx.textAlign = 'right'; ctx.fillText(up > 0 ? '▲' : '▼', x + w - 8, y + 20); ctx.textAlign = 'left'; }
+  if (up) { ctx.font = PX(11); ctx.fillStyle = up > 0 ? '#34d399' : '#f87171'; ctx.textAlign = 'right'; ctx.fillText(up > 0 ? '▲' : '▼', x + w - 8, y + 20); ctx.textAlign = 'left'; }
   if (v.length < 2) return;
   const lo = Math.min(...v), hi = Math.max(...v), rg = hi - lo || 1, y0 = y + 52, hh = h - 60;
   ctx.strokeStyle = color; ctx.lineWidth = 3; ctx.beginPath();
@@ -722,122 +716,132 @@ function spark(ctx, x, y, w, h, vals, color, label, fmtv) {
 function fxPush(text, color, big = false) { NN.fx.push({ text, color, big, t: performance.now() }); if (NN.fx.length > 4) NN.fx.shift(); }
 function drawNeural(ctx, w, h, b, team) {
   const now = performance.now();
-  ctx.fillStyle = '#050d18'; ctx.fillRect(0, 0, w, h);
-  if (!b) { ctx.font = PX(26); ctx.fillStyle = '#8a96b3'; ctx.fillText('AGUARDANDO A 1A ATUALIZACAO DA REDE', 60, h / 2); return; }
-  const pos = netLayout(b.arch), key = b.name + b.time, nS = b.samples.length;
-  if (NN.edgeKey !== key) { NN.edgeCache = drawEdges(b, pos); NN.edgeKey = key; }
-  const el = now - NN.t0, k = Math.floor(el / SAMPLE_MS) % nS, u = (el % SAMPLE_MS) / SAMPLE_MS;
-  if (NN.pulseKey !== key + k) { NN.pulses = samplePulses(b, k); NN.pulseKey = key + k; }
-  const s = b.samples[k], acts = s.layers;
+  ctx.fillStyle = '#060a12'; ctx.fillRect(0, 0, w, h);
+  ctx.fillStyle = 'rgba(56,189,248,.045)';
+  for (let gx = 0; gx < w; gx += 40) ctx.fillRect(gx, 0, 1, h);
+  for (let gy = 0; gy < h; gy += 40) ctx.fillRect(0, gy, w, 1);
+  if (!b) { ctx.font = PX(26); ctx.fillStyle = '#94a3b8'; ctx.fillText('AGUARDANDO A 1A ATUALIZACAO DA REDE', 60, h / 2); return; }
+  const pos = netLayout(b.arch), key = b.name + b.time, nS = b.samples.length, k0 = ctx.getTransform().a;
+  if (!NN.edgeCaches) NN.edgeCaches = {};
+  if (NN.edgeKey !== key) { NN.edgeCaches = {}; NN.edgeKey = key; }
+  const ek = k0.toFixed(2), edgeImg = NN.edgeCaches[ek] ||= drawEdges(b, pos, k0);
+  // candle atual e o proximo se misturam no fim do periodo: nada pula, tudo escorre
+  const el = now - NN.t0, f = el / SAMPLE_MS, k = Math.floor(f) % nS, k2 = (k + 1) % nS, fr = f - Math.floor(f);
+  const bl = fr < .55 ? 0 : (x => x * x * (3 - 2 * x))((fr - .55) / .45), mix = (x, y) => x + (y - x) * bl;
+  if (NN.pulseKey !== key) { NN.contrib = b.samples.map((_, q) => sampleContrib(b, q)); NN.pulseKey = key; }
+  const s = b.samples[k], s2 = b.samples[k2], T = now / 1000;
+  const acts = s.layers.map((l, L) => l.map((a, i) => mix(a, s2.layers[L][i])));
+  const probs = s.probs.map((p, i) => mix(p, s2.probs[i]));
   // ligacoes estaticas + flash quando os pesos acabaram de mudar
   const fl = clamp01(1 - (now - NN.flashT) / 1200);
-  ctx.globalAlpha = .55 + fl * .45; ctx.drawImage(NN.edgeCache, 0, 0); ctx.globalAlpha = 1;
-  if (fl > 0) { ctx.fillStyle = `rgba(176,124,255,${fl * .18})`; ctx.fillRect(0, 0, NET_W, h); }
-  // ondas: cada ligacao forte vira um pulso que corre da origem ao destino
-  ctx.globalCompositeOperation = 'lighter';
-  NN.pulses.forEach((es, L) => {
-    const [a0, a1] = PH.e[L], q = (u - a0) / (a1 - a0);
-    if (q < -.2 || q > 1.15) return;
-    for (const [i, j, c] of es) {
-      const m = Math.abs(c), lag = (1 - m) * .2, t = clamp01((q - lag) / (1 - .2));
-      if (t <= 0 || t >= 1) continue;
-      const p0 = pos[L][i], p1 = pos[L + 1][j], x = p0[0] + (p1[0] - p0[0]) * t, y = p0[1] + (p1[1] - p0[1]) * t, r = 4 + m * 10;
-      ctx.globalAlpha = .35 + m * .65; ctx.drawImage(c > 0 ? GL.up : GL.dn, x - r, y - r, 2 * r, 2 * r);
-      const tt = Math.max(0, t - .09), tx = p0[0] + (p1[0] - p0[0]) * tt, ty = p0[1] + (p1[1] - p0[1]) * tt;
-      ctx.globalAlpha = .15 + m * .3; ctx.drawImage(c > 0 ? GL.up : GL.dn, tx - r * .7, ty - r * .7, 1.4 * r, 1.4 * r);
+  ctx.globalAlpha = .45 + fl * .55; ctx.drawImage(edgeImg, 0, 0, NET_W, h); ctx.globalAlpha = 1;
+  if (fl > 0) { ctx.fillStyle = `rgba(34,211,238,${fl * .14})`; ctx.fillRect(0, 0, NET_W, h); }
+  // fluxo: em cada ligacao forte correm filetes sem parar; velocidade, quantidade e espessura = forca real
+  // (ativacao da origem x peso). Agrupados por cor/intensidade para desenhar tudo em poucos traços.
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const paths = {};
+  b.edges.forEach((es, L) => {
+    const c1 = NN.contrib[k][L], c2 = NN.contrib[k2][L];
+    for (let e = 0; e < es.length; e++) {
+      const c = c1[e] + (c2[e] - c1[e]) * bl, m = Math.abs(c);
+      if (m < .1) continue;
+      const p0 = pos[L][es[e][0]], p1 = pos[L + 1][es[e][1]], dx = p1[0] - p0[0], dy = p1[1] - p0[1], len = Math.hypot(dx, dy);
+      const sp = (50 + 170 * m) / len, n = m > .55 ? 3 : m > .28 ? 2 : 1, tail = Math.min(.3, (18 + 40 * m) / len);
+      const bk = Math.min(3, Math.floor(m * 4)), path = paths[(c > 0 ? 'p' : 'n') + bk] ||= new Path2D();
+      for (let q = 0; q < n; q++) {
+        const t = (T * sp + (e * .618034) % 1 + q / n) % 1, t0 = Math.max(0, t - tail);
+        path.moveTo(p0[0] + dx * t0, p0[1] + dy * t0); path.lineTo(p0[0] + dx * t, p0[1] + dy * t);
+      }
     }
   });
-  ctx.globalAlpha = 1;
-  // neuronios: apagados ate a onda chegar, acendem com um estouro e ficam no valor real
-  acts.forEach((layer, L) => {
-    const arrive = L === 0 ? PH.in[0] : PH.lit[L];
-    layer.forEach((a, i) => {
-      const [x, y] = pos[L][i], v = Math.max(-1, Math.min(1, L === 0 ? a / 5 : a)), m = Math.abs(v);
-      const st = L === 0 ? arrive + (i / layer.length) * (PH.in[1] - PH.in[0]) : arrive;
-      const on = clamp01((u - st) / .05), pop = on * (1 + 1.4 * Math.max(0, 1 - (u - st) / .12));
-      const sm = Math.sqrt(m), lv = (.12 + .88 * on) * sm;
-      if (lv > .1) { const r = (L === 0 ? 12 : 8) + sm * 18 * pop; ctx.globalAlpha = Math.min(1, lv * (pop > 1 ? 1 : .8)); ctx.drawImage(v >= 0 ? GL.pos : GL.neg, x - r, y - r, 2 * r, 2 * r); }
-    });
-  });
+  for (const [pk, path] of Object.entries(paths)) {
+    const bk = +pk[1], a = .22 + bk * .24, pos_ = pk[0] === 'p';
+    ctx.lineWidth = 5 + bk * 3; ctx.strokeStyle = pos_ ? `rgba(34,211,238,${a * .16})` : `rgba(217,70,239,${a * .16})`; ctx.stroke(path);
+    ctx.lineWidth = 1.1 + bk * .9; ctx.strokeStyle = pos_ ? `rgba(165,243,252,${a})` : `rgba(240,171,252,${a})`; ctx.stroke(path);
+  }
+  // neuronios: brilho continuo no valor real (misturado entre candles), respirando de leve
+  acts.forEach((layer, L) => layer.forEach((a, i) => {
+    const [x, y] = pos[L][i], v = Math.max(-1, Math.min(1, L === 0 ? a / 5 : a)), sm = Math.sqrt(Math.abs(v)), br = .85 + .15 * Math.sin(T * 2.2 + i * .7 + L);
+    if (sm > .1) { const r = (L === 0 ? 11 : 8) + sm * 14 * br; ctx.globalAlpha = Math.min(1, sm * .75 * br); ctx.drawImage(v >= 0 ? GL.pos : GL.neg, x - r, y - r, 2 * r, 2 * r); }
+  }));
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   acts.forEach((layer, L) => layer.forEach((a, i) => {
-    const [x, y] = pos[L][i], v = Math.max(-1, Math.min(1, L === 0 ? a / 5 : a)), m = Math.abs(v);
-    const st = L === 0 ? (i / layer.length) * PH.in[1] : PH.lit[L], on = clamp01((u - st) / .05);
-    const sm = Math.sqrt(m);
-    ctx.fillStyle = v >= 0 ? `rgba(255,190,90,${.2 + on * sm * .8})` : `rgba(110,180,255,${.2 + on * sm * .8})`;
-    ctx.beginPath(); ctx.arc(x, y, L === 0 ? 5 : 2.5 + on * sm * 3.5, 0, 7); ctx.fill();
+    const [x, y] = pos[L][i], v = Math.max(-1, Math.min(1, L === 0 ? a / 5 : a)), sm = Math.sqrt(Math.abs(v));
+    ctx.fillStyle = v >= 0 ? `rgba(165,243,252,${.2 + sm * .8})` : `rgba(240,171,252,${.2 + sm * .8})`;
+    ctx.beginPath(); ctx.arc(x, y, L === 0 ? 5 : 2.5 + sm * 3.5, 0, 7); ctx.fill();
   }));
-  ctx.font = '11px monospace'; ctx.fillStyle = '#6f7c99'; ctx.textAlign = 'right';
+  ctx.font = '11px monospace'; ctx.fillStyle = '#64748b'; ctx.textAlign = 'right';
   b.inputs.forEach((n, i) => { if (i % 2 === 0) ctx.fillText(n, pos[0][i][0] - 10, pos[0][i][1] + 4); }); ctx.textAlign = 'left';
-  ctx.font = PX(14); ['ENTRADAS', 'OCULTA 1', 'OCULTA 2', 'ACAO'].forEach((t, L) => { ctx.fillStyle = u >= PH.lit[L] || L === 0 ? '#9fb0d6' : '#3c4a66'; ctx.fillText(t, pos[L][0][0] - 40, NH - 12); });
-  // saidas: as barras enchem ate o probs real e a maior leva o carimbo
-  const best = s.probs.indexOf(Math.max(...s.probs)), OC = ['#cfd8ff', '#3b8cff', '#ff8a3d'], grow = easeOut((u - PH.lit[3]) / .1);
-  s.probs.forEach((p, i) => {
-    const [x, y] = pos[3][i], pp = p * grow;
-    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .2 + pp * .8;
-    const r = 14 + pp * 30; ctx.drawImage(i === best && u > PH.stamp ? GL.gold : GL.pos, x - r, y - r, 2 * r, 2 * r);
+  ctx.font = PX(14); ['ENTRADAS', 'OCULTA 1', 'OCULTA 2', 'ACAO'].forEach((t, L) => { ctx.fillStyle = '#94a3b8'; ctx.fillText(t, pos[L][0][0] - 40, NH - 12); });
+  // saidas: barras seguem o probs real (misturado); a decisao troca com um cross-fade curto
+  const best = probs.indexOf(Math.max(...probs)), OC = ['#94a3b8', '#22d3ee', '#e879f9'];
+  probs.forEach((p, i) => {
+    const [x, y] = pos[3][i];
+    ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .2 + p * .8;
+    const r = 14 + p * 30 * (.9 + .1 * Math.sin(T * 3 + i)); ctx.drawImage(i === best ? GL.gold : GL.pos, x - r, y - r, 2 * r, 2 * r);
     ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
-    ctx.fillStyle = OC[i]; ctx.beginPath(); ctx.arc(x, y, 6 + pp * 10, 0, 7); ctx.fill();
-    ctx.font = PX(14); ctx.fillStyle = i === best && u > PH.stamp ? OC[i] : '#8a96b3';
+    ctx.fillStyle = OC[i]; ctx.beginPath(); ctx.arc(x, y, 6 + p * 10, 0, 7); ctx.fill();
+    ctx.font = PX(14); ctx.fillStyle = i === best ? OC[i] : '#94a3b8';
     ctx.fillText(b.outputs[i].toUpperCase(), x + 30, y - 14);
-    ctx.fillStyle = '#1a2540'; ctx.fillRect(x + 30, y - 4, 150, 14); ctx.fillStyle = OC[i]; ctx.fillRect(x + 30, y - 4, 150 * pp, 14);
-    ctx.font = PX(12); ctx.fillStyle = '#e6edf3'; ctx.fillText(`${Math.round(pp * 100)}%`, x + 30, y + 30);
+    ctx.fillStyle = '#111a2e'; ctx.fillRect(x + 30, y - 4, 150, 14); ctx.fillStyle = OC[i]; ctx.fillRect(x + 30, y - 4, 150 * p, 14);
+    ctx.font = PX(12); ctx.fillStyle = '#e2e8f0'; ctx.fillText(`${Math.round(p * 100)}%`, x + 30, y + 30);
   });
-  if (u > PH.stamp) {
-    const q = (u - PH.stamp) / .05, sc = q < 1 ? 2.2 - 1.2 * easeOut(q) : 1, conf = s.probs[best];
-    const word = ['FICA FORA', 'COMPRA!', 'VENDE!'][best] || b.outputs[best].toUpperCase();
-    ctx.save(); ctx.translate(915, 640); ctx.rotate(-.08); ctx.scale(sc, sc); ctx.globalAlpha = clamp01(q * 2);
-    ctx.strokeStyle = OC[best]; ctx.lineWidth = 4; ctx.strokeRect(-92, -26, 184, 52);
-    ctx.font = PX(20); ctx.fillStyle = OC[best]; ctx.textAlign = 'center'; ctx.fillText(word, 0, 2);
-    ctx.font = PX(10); ctx.fillStyle = '#e6edf3'; ctx.fillText(`CERTEZA ${Math.round(conf * 100)}%`, 0, 20); ctx.restore(); ctx.textAlign = 'left';
+  if (NN.decBest !== best) { NN.decBest = best; NN.decT = now; }
+  {
+    const q = clamp01((now - NN.decT) / 350), sc = 1.25 - .25 * easeOut(q), conf = probs[best];
+    const word = ['FICA FORA', 'COMPRA', 'VENDE'][best] || b.outputs[best].toUpperCase();
+    ctx.save(); ctx.translate(915, 640); ctx.scale(sc, sc); ctx.globalAlpha = .35 + .65 * q;
+    ctx.fillStyle = '#060a12cc'; ctx.fillRect(-92, -26, 184, 52); ctx.strokeStyle = OC[best]; ctx.lineWidth = 2; ctx.strokeRect(-92, -26, 184, 52);
+    ctx.font = PX(18); ctx.fillStyle = OC[best]; ctx.textAlign = 'center'; ctx.fillText(word, 0, 2);
+    ctx.font = PX(10); ctx.fillStyle = '#e2e8f0'; ctx.fillText(`CERTEZA ${Math.round(conf * 100)}%`, 0, 20); ctx.restore(); ctx.textAlign = 'left';
   }
   // HUD: nome que desliza na troca, nivel = rodada, passos rolando, os 8 candles como fichas
   const sw = easeOut((now - NN.switchT) / 500);
-  ctx.globalAlpha = sw; ctx.font = PX(22); ctx.fillStyle = '#ffd166';
+  ctx.globalAlpha = sw; ctx.font = PX(22); ctx.fillStyle = '#e2e8f0';
   ctx.fillText(`${b.name.toUpperCase()}`, 24 - (1 - sw) * 200, 40); ctx.globalAlpha = 1;
   const nameW = ctx.measureText(b.name.toUpperCase()).width;
-  ctx.fillStyle = '#b07cff'; ctx.fillRect(40 + nameW, 16, 96, 32); ctx.fillStyle = '#050d18'; ctx.font = PX(14); ctx.fillText(`LV ${b.round}`, 50 + nameW, 40);
+  ctx.fillStyle = '#22d3ee'; ctx.fillRect(40 + nameW, 16, 96, 32); ctx.fillStyle = '#04121a'; ctx.font = PX(14); ctx.fillText(`LV ${b.round}`, 50 + nameW, 40);
   if (NN.stepsName !== b.name) { NN.steps = b.steps; NN.stepsName = b.name; }
   NN.steps += (b.steps - NN.steps) * .06; if (Math.abs(b.steps - NN.steps) < 1) NN.steps = b.steps;
-  ctx.font = PX(13); ctx.fillStyle = '#8a96b3'; ctx.fillText(`${fmt(Math.round(NN.steps))} PASSOS`, 160 + nameW, 40);
+  ctx.font = PX(13); ctx.fillStyle = '#94a3b8'; ctx.fillText(`${fmt(Math.round(NN.steps))} PASSOS`, 160 + nameW, 40);
   for (let i = 0; i < nS; i++) {
-    const bx = 24 + i * 30, by = 54, cur = i === k, pb = b.samples[i].probs, bi = pb.indexOf(Math.max(...pb)), done = i < k || (cur && u > PH.stamp);
-    ctx.fillStyle = cur ? '#ffd166' : '#1a2540'; ctx.fillRect(bx, by, 24, 22);
-    ctx.fillStyle = done ? OC[bi] : '#2b3654'; ctx.fillRect(bx + 3, by + 3, 18, 16);
+    const bx = 24 + i * 30, by = 54, cur = i === k, pb = b.samples[i].probs, bi = pb.indexOf(Math.max(...pb)), done = i <= k;
+    ctx.fillStyle = cur ? '#22d3ee' : '#111a2e'; ctx.fillRect(bx, by, 24, 22);
+    ctx.fillStyle = done ? OC[bi] : '#1e293b'; ctx.fillRect(bx + 3, by + 3, 18, 16);
   }
-  ctx.font = PX(10); ctx.fillStyle = '#6f7c99'; ctx.fillText(`CANDLE ${k + 1}/${nS} QUE ELE ACABOU DE ESTUDAR`, 24 + nS * 30 + 8, 70);
+  ctx.font = PX(10); ctx.fillStyle = '#64748b'; ctx.fillText(`CANDLE ${k + 1}/${nS} QUE ELE ACABOU DE ESTUDAR`, 24 + nS * 30 + 8, 70);
   // eventos reais (pesos atualizados, promocao) sobem e somem
   NN.fx = NN.fx.filter(f => now - f.t < 3200);
   NN.fx.forEach((f, i) => {
     const a = now - f.t, al = a < 250 ? a / 250 : a > 2600 ? (3200 - a) / 600 : 1, yy = 150 + i * 46 - Math.min(1, a / 3200) * 30;
-    ctx.globalAlpha = al; ctx.fillStyle = '#050d18cc'; ctx.font = PX(f.big ? 18 : 14);
+    ctx.globalAlpha = al; ctx.fillStyle = '#060a12dd'; ctx.font = PX(f.big ? 18 : 14);
     const tw = ctx.measureText(f.text).width; ctx.fillRect(NET_W / 2 - tw / 2 - 14, yy - 28, tw + 28, 40);
     ctx.strokeStyle = f.color; ctx.lineWidth = 2; ctx.strokeRect(NET_W / 2 - tw / 2 - 14, yy - 28, tw + 28, 40);
     ctx.fillStyle = f.color; ctx.textAlign = 'center'; ctx.fillText(f.text, NET_W / 2, yy); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
   });
   // painel direito: tamanho e aprendizado
   const X = NET_W + 20, PW = w - X - 20; let Y = 30;
-  ctx.fillStyle = '#0d1b2a'; ctx.fillRect(X, Y - 10, PW, 236);
-  ctx.font = PX(16); ctx.fillStyle = '#7fd4ff'; ctx.fillText('TAMANHO DO CEREBRO', X + 12, Y + 18);
+  ctx.fillStyle = '#0b1220'; ctx.fillRect(X, Y - 10, PW, 236); ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 1; ctx.strokeRect(X + .5, Y - 9.5, PW - 1, 235);
+  ctx.font = PX(16); ctx.fillStyle = '#22d3ee'; ctx.fillText('TAMANHO DO CEREBRO', X + 12, Y + 18);
   ctx.font = PX(15);
   [[`NEURONIOS`, fmt(b.neuronios)], [`PARAMETROS`, fmt(b.params)], [`  NA DECISAO`, fmt(b.params_politica)],
    [`PESOS (FLOAT32)`, kb(b.bytes_pesos)], [`ARQ. APRENDIZ`, kb(b.arquivos?.aprendiz)], [`ARQ. CAMPEAO`, kb(b.arquivos?.campeao)]]
-    .forEach(([kk, v], i) => { ctx.fillStyle = '#8a96b3'; ctx.fillText(kk, X + 12, Y + 52 + i * 26); ctx.textAlign = 'right'; ctx.fillStyle = '#e6edf3'; ctx.fillText(v, X + PW - 12, Y + 52 + i * 26); ctx.textAlign = 'left'; });
-  ctx.font = '11px monospace'; ctx.fillStyle = '#6f7c99'; ctx.fillText('o tamanho e fixo: aprender muda o VALOR dos pesos, nao a quantidade', X + 12, Y + 216);
+    .forEach(([kk, v], i) => { ctx.fillStyle = '#94a3b8'; ctx.fillText(kk, X + 12, Y + 52 + i * 26); ctx.textAlign = 'right'; ctx.fillStyle = '#e2e8f0'; ctx.fillText(v, X + PW - 12, Y + 52 + i * 26); ctx.textAlign = 'left'; });
+  ctx.font = '11px monospace'; ctx.fillStyle = '#64748b'; ctx.fillText('o tamanho e fixo: aprender muda o VALOR dos pesos, nao a quantidade', X + 12, Y + 216);
   Y += 240;
   const hs = b.hist || [], cw = (PW - 10) / 2, ch = 110;
   const ch1 = hs.map(r => r.mudanca?.[0] != null ? r.mudanca.reduce((a, q) => a + q, 0) / r.mudanca.length * 100 : null);
-  spark(ctx, X, Y, cw, ch, ch1, '#b07cff', 'PESOS MUDARAM', v => fmt(v, 2) + '%');
-  spark(ctx, X + cw + 10, Y, cw, ch, hs.map(r => r.pts_dia), '#2ee66b', 'PTS/DIA', v => sgn(v));
-  spark(ctx, X, Y + ch + 10, cw, ch, hs.map(r => r.entropia == null ? null : -r.entropia), '#ffd166', 'INCERTEZA', v => fmt(v, 3));
-  spark(ctx, X + cw + 10, Y + ch + 10, cw, ch, hs.map(r => r.var_explicada), '#7fd4ff', 'PREVE VALOR', v => fmt(v, 2));
-  spark(ctx, X, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.kl), '#ff9aa2', 'PASSO (KL)', v => fmt(v, 4));
-  spark(ctx, X + cw + 10, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.erro_valor), '#ffa94d', 'ERRO VALOR', v => fmt(v, 2));
+  spark(ctx, X, Y, cw, ch, ch1, '#a78bfa', 'PESOS MUDARAM', v => fmt(v, 2) + '%');
+  spark(ctx, X + cw + 10, Y, cw, ch, hs.map(r => r.pts_dia), '#22d3ee', 'PTS/DIA', v => sgn(v));
+  spark(ctx, X, Y + ch + 10, cw, ch, hs.map(r => r.entropia == null ? null : -r.entropia), '#38bdf8', 'INCERTEZA', v => fmt(v, 3));
+  spark(ctx, X + cw + 10, Y + ch + 10, cw, ch, hs.map(r => r.var_explicada), '#2dd4bf', 'PREVE VALOR', v => fmt(v, 2));
+  spark(ctx, X, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.kl), '#818cf8', 'PASSO (KL)', v => fmt(v, 4));
+  spark(ctx, X + cw + 10, Y + 2 * (ch + 10), cw, ch, hs.map(r => r.erro_valor), '#e879f9', 'ERRO VALOR', v => fmt(v, 2));
   if (team) {
     const pct = team.round_progress || 0, shine = (now / 1600) % 1;
-    ctx.fillStyle = '#26324d'; ctx.fillRect(X, h - 30, PW, 14); ctx.fillStyle = '#b07cff'; ctx.fillRect(X, h - 30, PW * pct, 14);
-    ctx.fillStyle = 'rgba(255,255,255,.35)'; ctx.fillRect(X + PW * pct * shine, h - 30, 18, 14);
-    ctx.font = PX(12); ctx.fillStyle = '#cfd8ff'; ctx.fillText(`XP RODADA ${team.round} · ${Math.round(pct * 100)}%`, X, h - 38);
+    ctx.fillStyle = '#1e293b'; ctx.fillRect(X, h - 30, PW, 14); ctx.fillStyle = '#22d3ee'; ctx.fillRect(X, h - 30, PW * pct, 14);
+    ctx.fillStyle = 'rgba(224,242,254,.45)'; ctx.fillRect(X + PW * pct * shine, h - 30, 18, 14);
+    ctx.font = PX(12); ctx.fillStyle = '#e2e8f0'; ctx.fillText(`XP RODADA ${team.round} · ${Math.round(pct * 100)}%`, X, h - 38);
   }
 }
 function neuralShow(on) {
@@ -846,8 +850,7 @@ function neuralShow(on) {
 }
 function neuralRedraw() {
   const b = NN.brains[NN.sel];
-  tvN.draw(b, index?.team);
-  if ($('neural').classList.contains('open')) { const c = $('neural-c'); c.getContext('2d').drawImage(tvN.c, 0, 0); }
+  if (ZOOM.cfg?.id !== 'neural') tvN.draw(b, index?.team);
 }
 function neuralTick(now) {
   if (!studyMode() || now - NN.lastDraw < 1000 / NFPS) return;
@@ -862,12 +865,12 @@ function neuralEvents() {
     if (b.time !== prev.time) {
       NN.flashT = performance.now();
       const mu = last?.mudanca?.length ? last.mudanca.reduce((a, q) => a + q, 0) / last.mudanca.length * 100 : null;
-      fxPush(`⚡ PESOS ATUALIZADOS ${mu == null ? '' : '· ' + fmt(mu, 2) + '%'}`, '#b07cff');
+      fxPush(`⚡ PESOS ATUALIZADOS ${mu == null ? '' : '· ' + fmt(mu, 2) + '%'}`, '#22d3ee');
       const pv = b.hist?.at(-2)?.pts_dia;
-      if (last?.pts_dia != null && pv != null) fxPush(`PTS/DIA ${sgn(last.pts_dia)} ${last.pts_dia >= pv ? '▲' : '▼'}`, last.pts_dia >= pv ? '#2ee66b' : '#ff4d5e');
+      if (last?.pts_dia != null && pv != null) fxPush(`PTS/DIA ${sgn(last.pts_dia)} ${last.pts_dia >= pv ? '▲' : '▼'}`, last.pts_dia >= pv ? '#34d399' : '#f87171');
     }
-    if (b.round !== prev.round) fxPush(`LEVEL UP · RODADA ${b.round}`, '#ffd166', true);
-    if (NN.seen[b.name].promoted && !prev.promoted) fxPush('🏆 PROMOVIDO A CAMPEAO', '#2ee66b', true);
+    if (b.round !== prev.round) fxPush(`LEVEL UP · RODADA ${b.round}`, '#fbbf24', true);
+    if (NN.seen[b.name].promoted && !prev.promoted) fxPush('🏆 PROMOVIDO A CAMPEAO', '#34d399', true);
   });
 }
 async function neuralPoll() {
@@ -877,14 +880,10 @@ async function neuralPoll() {
   if (NN.auto && now - NN.lastSwitch > 12000) { const have = NN.brains.map((b, j) => b ? j : -1).filter(j => j >= 0);
     if (have.length) { const nx = have[(have.indexOf(NN.sel) + 1) % have.length]; if (nx !== NN.sel) { NN.sel = nx; NN.switchT = now; NN.t0 = now; } NN.lastSwitch = now; } }
   neuralEvents();
-  $('neural-who').innerHTML = (index?.team?.traders || []).map((t, j) => `<button data-j="${j}" class="${j === NN.sel ? 'on' : ''}">${t.name}</button>`).join('') +
+  if (ZOOM.cfg?.id === 'neural') $('neural-who').innerHTML = (index?.team?.traders || []).map((t, j) => `<button data-j="${j}" class="${j === NN.sel ? 'on' : ''}">${t.name}</button>`).join('') +
     `<button data-j="auto" class="${NN.auto ? 'on' : ''}">auto</button>`;
 }
-$('neural-who').onclick = e => { const j = e.target.dataset.j; if (j == null) return; if (j === 'auto') NN.auto = !NN.auto; else { NN.sel = +j; NN.auto = false; NN.switchT = NN.t0 = performance.now(); } neuralPoll().then(neuralRedraw); };
-$('neural-btn').onclick = () => { $('neural').classList.add('open'); neuralRedraw(); };
-$('neural-close').onclick = () => $('neural').classList.remove('open');
-$('neural').onclick = e => { if (e.target.id === 'neural') $('neural').classList.remove('open'); };
-addEventListener('keydown', e => { if (e.key === 'Escape') $('neural').classList.remove('open'); });
+$('neural-who').onclick = e => { const j = e.target.dataset.j; if (j == null) return; if (j === 'auto') NN.auto = !NN.auto; else { NN.sel = +j; NN.auto = false; NN.switchT = NN.t0 = performance.now(); } neuralPoll(); };
 // ---------- sala de reuniao (anexa a direita) com a TV AO VIVO da demo
 const MX = W, MW = MR, MCX = MX + MW / 2;
 const meet = new THREE.Group(); room.add(meet);
@@ -921,7 +920,7 @@ const sign = canvasTex(512, 96, (ctx, w, h) => { ctx.fillStyle = '#1b1b1b'; ctx.
 sign.draw(); plane(walls.back2, 2.2, .41, new THREE.MeshBasicMaterial({ map: sign.tex, toneMapped: false }), MCX, 3.72, .13);
 const tvL = canvasTex(1280, 720, drawLiveTV);
 cube(walls.back2, MCX - 2.3, 1.15, .02, 4.6, 2.62, .12, '#111');
-plane(walls.back2, 4.45, 2.5, new THREE.MeshBasicMaterial({ map: tvL.tex, toneMapped: false }), MCX, 2.46, .15);
+const tvLMesh = plane(walls.back2, 4.45, 2.5, new THREE.MeshBasicMaterial({ map: tvL.tex, toneMapped: false }), MCX, 2.46, .15);
 const meetLamp = new THREE.PointLight('#ffe2b0', 1.1, 10, 1.4); meetLamp.position.set(MCX, 3.4, 4.5); scene.add(meetLamp);
 
 // TV AO VIVO: le os dados da demo (outra janela do autostart). Mercado aberto = tempo real; fechado = ultimo pregao.
@@ -979,13 +978,46 @@ async function livePoll() {
   if (epm && LIVE.ok) { const stamp = `${best.d}/${epm.file}/${LIVE.idx.updated}`;
     if (stamp !== LIVE.epStamp) { try { LIVE.ep = await getJSON(`${best.d}/${epm.file}`); LIVE.epStamp = stamp; } catch (e) {} } }
   tvL.draw();
-  if ($('livebox').classList.contains('open')) $('live-c').getContext('2d').drawImage(tvL.c, 0, 0);
 }
-$('live-btn').onclick = () => { $('livebox').classList.add('open'); livePoll(); };
-$('live-close').onclick = () => $('livebox').classList.remove('open');
-$('livebox').onclick = e => { if (e.target.id === 'livebox') $('livebox').classList.remove('open'); };
-addEventListener('keydown', e => { if (e.key === 'Escape') $('livebox').classList.remove('open'); });
 livePoll(); setInterval(livePoll, 5000);
+// ---------- clique numa TV: abre em tela cheia, redesenhada na resolucao da tela (nao a textura esticada)
+const ZOOM = { cfg: null, last: 0 };
+const ZOOM_TVS = [
+  { mesh: tvAMesh, cfg: () => studyMode()
+    ? { id: 'neural', title: '🧠 REDE NEURAL · DADOS REAIS DO ESTUDO', w: NW, h: NH, fps: NFPS, draw: (c, w, h) => drawNeural(c, w, h, NN.brains[NN.sel], index?.team),
+        foot: 'bolinhas: neuronios (ciano = ativado +, magenta = ativado −) · linhas e pulsos: os pesos mais fortes (ciano empurra a favor, magenta contra) · cada candle e real: o que ele acabou de estudar passando pela rede' }
+    : { id: 'telao', title: '🖥 TELAO', w: 1024, h: 448, fps: 4, draw: (c, w, h) => drawTV(c, w, h, W3.tvData), foot: '' } },
+  { mesh: tvBMesh, cfg: () => ({ id: 'provas', title: '🏁 PROVAS DO TIME · ULTIMAS 10 RODADAS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawProvas(c, w, h, index?.team?.history || []),
+      foot: 'cada barra: resultado do Emillion nos pregoes de teste (nunca estudados) daquela rodada · ★ = alguem foi promovido' }) },
+  { mesh: tvLMesh, cfg: () => ({ id: 'live', title: '📺 SALA DE REUNIAO · EMILLION NA CONTA DEMO', w: 1280, h: 720, fps: 4, draw: drawLiveTV, open: livePoll,
+      foot: 'mercado aberto: tempo real (janela "EMILLION demo"). Fechado: o ultimo pregao. Faixas azul/laranja = Emillion comprado/vendido.' }) },
+];
+function zoomSize() {
+  const cfg = ZOOM.cfg, c = $('tv-c'); if (!cfg) return;
+  const cw = Math.max(200, Math.min(c.parentElement.clientWidth - 16, (innerHeight - 150) * cfg.w / cfg.h)), ch = cw * cfg.h / cfg.w, dpr = devicePixelRatio || 1;
+  c.style.width = cw + 'px'; c.style.height = ch + 'px'; c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr);
+}
+function zoomDraw() {
+  const cfg = ZOOM.cfg, c = $('tv-c'), ctx = c.getContext('2d'), k = c.width / cfg.w;
+  ctx.setTransform(k, 0, 0, k, 0, 0); cfg.draw(ctx, cfg.w, cfg.h); ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+function zoomOpen(cfg) {
+  ZOOM.cfg = cfg; $('tv-title').textContent = cfg.title; $('tv-ft').textContent = cfg.foot;
+  $('neural-who').innerHTML = ''; $('tvbox').classList.add('open');
+  if (cfg.id === 'neural') neuralPoll();
+  cfg.open?.(); zoomSize(); zoomDraw(); ZOOM.last = performance.now();
+}
+function zoomClose() { ZOOM.cfg = null; $('tvbox').classList.remove('open'); }
+function zoomTick(now) { if (ZOOM.cfg && now - ZOOM.last >= 1000 / ZOOM.cfg.fps) { ZOOM.last = now; zoomDraw(); } }
+const shown = o => { for (let q = o; q; q = q.parent) if (!q.visible) return false; return true; };
+function tvAt(rc) {
+  const hits = rc.intersectObjects(ZOOM_TVS.map(t => t.mesh).filter(shown), false);
+  return hits.length ? ZOOM_TVS.find(t => t.mesh === hits[0].object) : null;
+}
+$('tv-close').onclick = zoomClose;
+$('tvbox').onclick = e => { if (e.target.id === 'tvbox') zoomClose(); };
+addEventListener('keydown', e => { if (e.key === 'Escape') zoomClose(); });
+addEventListener('resize', () => { if (ZOOM.cfg) { zoomSize(); zoomDraw(); } });
 // ---------- turnos: o time que nao esta estudando espera na sala de reuniao; na troca, eles trocam de lugar andando
 const benchG = new THREE.Group(); room.add(benchG);
 // lugares em volta da mesa: [x, z, rotacao] (rotacao faz o trader olhar para a mesa)
@@ -1464,13 +1496,14 @@ renderer.domElement.addEventListener('pointerup', e => {
   const r = renderer.domElement.getBoundingClientRect();
   mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(mouse, camera);
-  if (ray.intersectObject(radio, true).length) Radio.toggleUI();
+  const tv = tvAt(ray);
+  if (tv) zoomOpen(tv.cfg()); else if (ray.intersectObject(radio, true).length) Radio.toggleUI();
 });
 renderer.domElement.addEventListener('pointermove', e => {
   const r = renderer.domElement.getBoundingClientRect();
   mouse.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(mouse, camera);
-  renderer.domElement.style.cursor = ray.intersectObject(radio, true).length ? 'pointer' : '';
+  renderer.domElement.style.cursor = tvAt(ray) || ray.intersectObject(radio, true).length ? 'pointer' : '';
 });
 
 // ============================================================== preco segundo a segundo (ao vivo)
@@ -1520,7 +1553,7 @@ function loop() {
     if (q.t > 1.6 || q.m.position.y < 0) { scene.remove(q.m); W3.confetti.splice(i, 1); }
   }
   maybeWalk(now); stepWalk(dt); stepSwap(dt); stepKeys(dt);
-  neuralTick(now);
+  neuralTick(now); zoomTick(now);
   // replay: avanca sozinho e passa pro proximo pregao
   if (ep && index?.mode === 'replay' && !studyMode() && now - lastTick >= 1000 / REPLAY_SPEED) {
     const adv = Math.max(1, Math.floor((now - lastTick) / (1000 / REPLAY_SPEED))); lastTick = now;
