@@ -26,3 +26,4 @@ dashboard/data_*/
 # estado do painel em tempo de execucao
 dashboard/ativo_*.txt
 dashboard/turnos_*.json
+team_demo_*/
