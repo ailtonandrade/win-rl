@@ -10,6 +10,7 @@ data/
 models/
 team/
 team_teste/
+team_demo/
 
 # saidas geradas
 logs/

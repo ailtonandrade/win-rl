@@ -41,8 +41,9 @@ Para testar sem mexer no time de verdade: `.venv\Scripts\python scripts\run.py t
 Backtest nao basta: o Emillion precisa provar resultado em pregoes que acontecem depois de ele estar pronto.
 
 1. **Treino** continua rodando com o `megazord.ini` (painel na 8877). O `export_rates.py` acumula o historico: cada dia novo e somado ao `data/`, nada e apagado.
-2. **Forward test** roda junto com o `megazord_demo.ini` (`MODO = ao_vivo`, ordens na conta **demo**, painel na 8878). Usa os campeoes de `team/` carregados ao subir.
-3. **Relatorio**: `.venv\Scripts\python scriptselatorio_demo.py` le do MT5 os negocios reais do Emillion na demo e mostra o checklist: pelo menos 60 pregoes, resultado liquido positivo, fator de lucro >= 1.3, t >= 2, drawdown menor que o lucro.
+2. **Forward test** roda junto com o `megazord_demo.ini` (`MODO = ao_vivo`, ordens na conta **demo**, painel na 8878). Usa o time congelado em `team_demo/`: rode `scripts\congelar_demo.py` para copiar os campeoes atuais de `team/` e reinicie a janela da demo. Leia o relatorio a partir da data do congelamento.
+3. **Relatorio**: `.venv\Scripts\python scripts
+elatorio_demo.py` le do MT5 os negocios reais do Emillion na demo e mostra o checklist: pelo menos 60 pregoes, resultado liquido positivo, fator de lucro >= 1.3, t >= 2, drawdown menor que o lucro.
 4. So depois do checklist passar: conta real com 1 contrato, `PERDA_MAX_DIA_RS` baixa e as duas travas do `PERMITIR_CONTA_REAL`.
 
 ## Estrutura
