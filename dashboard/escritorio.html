@@ -604,6 +604,7 @@ function floatAt(pos3, text, color, size = 10) {
   $('labels').appendChild(el); setTimeout(() => el.remove(), 1700);
 }
 W3.qLabel = label(`<div class="bubble q"><span class="t">EMILLION Q-CORE</span></div>`, () => new THREE.Vector3(QC[0], QH + .6, QC[1]));
+W3.qLabel.hidden = true;  // o servidor ficou so de enfeite: o time de RL foi aposentado
 function setBubble(a, text, color, frac, barColor) {
   const b = a.bubble.inner;
   b.querySelector('.t').textContent = text; b.style.color = color; b.style.borderColor = color === '#777' ? '#000' : color;
@@ -651,31 +652,36 @@ function drawProvas(ctx, w, h, hist) {
   ctx.fillText(!prv ? '' : d > 0 ? '▲ SUBINDO' : d < 0 ? '▼ CAINDO' : '= IGUAL', w - 16, h - 24); ctx.textAlign = 'left';
 }
 function drawPlacar(ctx, w, h, d) {
-  const pl = d.placar || { dias: [] }, EM = '#60a5fa', AN = '#c084fc';
+  const pl = d.placar || { dias: [] }, negs = d.negocios || [], now = performance.now();
   ctx.fillStyle = '#06121f'; ctx.fillRect(0, 0, w, h);
-  ctx.font = PX(18); ctx.fillStyle = '#7fd4ff'; ctx.fillText('PLACAR', 16, 34);
-  ctx.font = PX(9); ctx.fillStyle = '#64748b'; ctx.fillText(`DESDE ${(pl.desde || '').split('-').reverse().join('/')}`, 160, 34);
-  const ganhou = k => pl.dias.filter(x => k === 'emillion' ? x.emillion > x.analogos : x.analogos > x.emillion).length;
-  const lider = pl.emillion === pl.analogos ? null : pl.emillion > pl.analogos ? 'emillion' : 'analogos';
-  [['EMILLION', 'emillion', EM, 16, 'left'], ['ANALOGOS', 'analogos', AN, w - 16, 'right']].forEach(([n, k, cor, x, al]) => {
-    ctx.textAlign = al; ctx.font = PX(11); ctx.fillStyle = cor; ctx.fillText((lider === k ? '👑 ' : '') + n, x, 66);
-    ctx.font = PX(20); ctx.fillStyle = pl[k] > 0 ? '#2ee66b' : pl[k] < 0 ? '#ff4d5e' : '#cbd5e1'; ctx.fillText(sgn(pl[k] || 0), x, 98);
-    ctx.font = PX(8); ctx.fillStyle = '#8a96b3'; ctx.fillText(`${ganhou(k)} DIA(S) NA FRENTE`, x, 118);
-  });
-  ctx.textAlign = 'center'; ctx.font = PX(14); ctx.fillStyle = '#475569'; ctx.fillText('×', w / 2, 96); ctx.textAlign = 'left';
-  const ds = pl.dias.slice(-8), top = 140, bot = 318, mid = (top + bot) / 2;
+  ctx.font = PX(16); ctx.fillStyle = '#7fd4ff'; ctx.fillText('NO PAPEL', 16, 32);
+  ctx.font = PX(8); ctx.fillStyle = '#64748b'; ctx.fillText(`DESDE ${(pl.desde || '').split('-').reverse().join('/')}`, 180, 32);
+  const cor = v => v > 0 ? '#2ee66b' : v < 0 ? '#ff4d5e' : '#cbd5e1';
+  ctx.font = PX(8); ctx.fillStyle = '#8a96b3'; ctx.fillText('TOTAL', 16, 58); ctx.fillText('HOJE', 200, 58); ctx.fillText('ACERTO HOJE', 350, 58);
+  ctx.font = PX(18); ctx.fillStyle = cor(pl.analogos); ctx.fillText(sgn(pl.analogos || 0), 16, 86);
+  ctx.font = PX(14); ctx.fillStyle = cor(d.dia_pts); ctx.fillText(sgn(d.dia_pts || 0), 200, 86);
+  const ganhos = negs.filter(t => t.pts > 0).length;
+  ctx.fillStyle = '#e2e8f0'; ctx.fillText(negs.length ? `${ganhos}/${negs.length}` : '-', 350, 86);
+  // barras por pregao
+  const ds = pl.dias.slice(-10), top = 104, bot = 214, mid = (top + bot) / 2, m = Math.max(1, ...ds.map(x => Math.abs(x.analogos)));
   ctx.fillStyle = '#3a4452'; ctx.fillRect(16, mid, w - 32, 2);
-  if (!ds.length) { ctx.font = PX(10); ctx.fillStyle = '#8a96b3'; ctx.textAlign = 'center'; ctx.fillText('ESPERANDO O 1O NEGOCIO', w / 2, mid - 14); ctx.textAlign = 'left'; }
-  const m = Math.max(1, ...ds.flatMap(x => [Math.abs(x.emillion), Math.abs(x.analogos)])), bw = (w - 40) / Math.max(ds.length, 4);
-  ds.forEach((x, i) => {
-    const x0 = 22 + i * bw, half = (bw - 12) / 2;
-    [[x.emillion, EM, 0], [x.analogos, AN, half + 2]].forEach(([v, cor, dx]) => {
-      const hh = Math.max(2, Math.abs(v) / m * (mid - top - 8)); ctx.fillStyle = cor; ctx.fillRect(x0 + dx, v >= 0 ? mid - hh : mid + 2, half, hh); });
-    ctx.font = '13px monospace'; ctx.fillStyle = '#8a96b3'; ctx.textAlign = 'center';
-    ctx.fillText(x.dia.slice(8, 10) + '/' + x.dia.slice(5, 7), x0 + half, bot + 16); ctx.textAlign = 'left';
+  const bw = (w - 40) / Math.max(ds.length, 5);
+  ds.forEach((x, i) => { const v = x.analogos, hh = Math.max(2, Math.abs(v) / m * (mid - top - 4)), x0 = 22 + i * bw;
+    ctx.fillStyle = cor(v); ctx.fillRect(x0, v >= 0 ? mid - hh : mid + 2, bw - 10, hh);
+    ctx.font = '12px monospace'; ctx.fillStyle = '#8a96b3'; ctx.textAlign = 'center';
+    ctx.fillText(x.dia.slice(8, 10) + '/' + x.dia.slice(5, 7), x0 + (bw - 10) / 2, bot + 14); ctx.textAlign = 'left'; });
+  // negocios de hoje (o aberto pisca)
+  ctx.font = PX(8); ctx.fillStyle = '#64748b'; ctx.fillText('NEGOCIOS DE HOJE', 16, 256);
+  const rowsN = negs.slice(-4).map(t => [t.entrada_hora, t.lado, t.entrada, `${t.saida_hora} ${t.motivo}`, t.pts, false]);
+  if (d.aberto) rowsN.push([d.aberto.entrada_hora, d.aberto.lado, d.aberto.entrada, 'ABERTO', d.aberto.marcado_pts, true]);
+  rowsN.slice(-5).forEach(([hr, lado, ent, saida, pts, open], k) => {
+    const y = 278 + k * 20; ctx.globalAlpha = open ? .6 + .4 * Math.sin(now / 200) : 1;
+    ctx.font = '15px monospace'; ctx.fillStyle = lado > 0 ? '#3b8cff' : '#ff8a3d';
+    ctx.fillText(`${hr} ${lado > 0 ? 'COMPRA' : 'VENDA '} ${fmt(ent)}`, 16, y);
+    ctx.fillStyle = '#8a96b3'; ctx.fillText(saida, 250, y);
+    ctx.fillStyle = cor(pts); ctx.textAlign = 'right'; ctx.fillText(sgn(pts), w - 16, y); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
   });
-  ctx.font = '13px monospace'; ctx.fillStyle = EM; ctx.fillText('■ emillion: ordens na conta demo', 16, h - 14);
-  ctx.fillStyle = AN; ctx.textAlign = 'right'; ctx.fillText('■ analogos: so no papel', w - 16, h - 14); ctx.textAlign = 'left';
+  if (!rowsN.length) { ctx.font = '15px monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText('nenhum negocio ainda', 16, 280); }
 }
 // ---------- telao da rede (modo treino): pesos, ativacoes e metricas REAIS de brain_<j>.json
 // A animacao so encena o que esta no arquivo: cada candle estudado (samples) passa pela rede camada a
@@ -892,7 +898,7 @@ function neuralTick(now) {
   if (!walls.left.visible) return;
   _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   if (!_frus.intersectsObject(tvAMesh)) return;
-  const fps = camera.position.distanceTo(tvAMesh.getWorldPosition(_tvp)) > 14 ? 8 : 15;
+  const fps = camera.position.distanceTo(tvAMesh.getWorldPosition(_tvp)) > 14 ? 10 : 24;
   if (now - NN.lastDraw < 1000 / fps) return;
   NN.lastDraw = now; mapa ? tvM.draw() : neuralRedraw();
 }
@@ -938,6 +944,24 @@ function mapaManchete(d) {
   if (d.posicao !== 'zerado') return [`⛅ ${d.posicao.toUpperCase()} NO PAPEL`, d.posicao === 'comprado' ? '#34d399' : '#f87171'];
   if (c.lateral > cl.lateral + .05) return ['☁ TEMPO FIRME · MERCADO DE LADO', '#cbd5e1'];
   return ['🌤 SEM SINAL CLARO', '#7dd3fc'];
+}
+// animacao do mapa: um ciclo de MAPA_CICLO ms; cada traco anda de 0 a 1 com aceleracao e freio, comecando em 'atraso'
+const MAPA_CICLO = 4200, MAPA_DUR = .45;
+const mapaTempo = now => (now % MAPA_CICLO) / MAPA_CICLO;
+const mapaFim = atraso => atraso + MAPA_DUR;
+function mapaFase(now, atraso) {
+  const t = Math.min(1, Math.max(0, (mapaTempo(now) - atraso) / MAPA_DUR));
+  return t < .5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+// desenha a linha pts ate a posicao fracionaria u (0 .. pts.length - 1) e devolve a ponta
+function tracoParcial(ctx, pts, u) {
+  const i = Math.min(pts.length - 1, Math.floor(u)), f = u - i;
+  ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let j = 1; j <= i; j++) ctx.lineTo(pts[j][0], pts[j][1]);
+  let hx = pts[i][0], hy = pts[i][1];
+  if (i < pts.length - 1 && f > 0) { hx += (pts[i + 1][0] - hx) * f; hy += (pts[i + 1][1] - hy) * f; ctx.lineTo(hx, hy); }
+  ctx.stroke();
+  return [hx, hy];
 }
 function drawMapa(ctx, w, h, d) {
   const now = performance.now();
@@ -988,16 +1012,15 @@ function drawMapa(ctx, w, h, d) {
   for (const [v, c, t] of lines) { ctx.strokeStyle = c; ctx.beginPath(); ctx.moveTo(ab ? xOf(ix[ab.entrada_hora] ?? 0) : nx, yOf(v)); ctx.lineTo(ex, yOf(v)); ctx.stroke();
     ctx.font = '16px monospace'; ctx.fillStyle = c; ctx.textAlign = 'right'; ctx.fillText(t, ex, yOf(v) - 6); ctx.textAlign = 'left'; }
   ctx.setLineDash([]);
-  // leque: cada analogo revela o seu caminho como um radar varrendo a proxima hora
-  const sweep = ((now / 2600) % 1.25), shown = Math.min(1, sweep) * H;
+  // leque: cada analogo desenha o seu caminho de forma continua (acelera e freia), em cascata, e fica brilhando no fim
   ctx.globalCompositeOperation = 'lighter';
   (d.analogos || []).forEach((a, k) => {
-    const p = fan[k]; if (!p.length) return; ctx.strokeStyle = OUT_C[a.desfecho]; ctx.globalAlpha = .55; ctx.lineWidth = 2;
-    ctx.beginPath(); ctx.moveTo(nx, yOf(last[4]));
-    for (let j = 0; j < p.length && j < shown; j++) ctx.lineTo(xOf(bars.length + j), yOf(p[j]));
-    ctx.stroke();
-    const j = Math.min(p.length, Math.ceil(shown)) - 1;
-    if (j >= 0 && sweep < 1) { ctx.globalAlpha = .9; ctx.drawImage(a.desfecho === 'desce' ? GL.dn : a.desfecho === 'sobe' ? GL.up : GL.gold, xOf(bars.length + j) - 8, yOf(p[j]) - 8, 16, 16); }
+    const p = fan[k]; if (!p.length) return;
+    const pts = [[nx, yOf(last[4])], ...p.map((v, j) => [xOf(bars.length + j), yOf(v)])], u = mapaFase(now, k * .012) * (pts.length - 1);
+    ctx.strokeStyle = OUT_C[a.desfecho]; ctx.globalAlpha = .5; ctx.lineWidth = 2;
+    const [hx, hy] = tracoParcial(ctx, pts, u);
+    if (u < pts.length - 1) { ctx.globalAlpha = .95; ctx.drawImage(a.desfecho === 'desce' ? GL.dn : a.desfecho === 'sobe' ? GL.up : GL.gold, hx - 9, hy - 9, 18, 18); }
+    else { ctx.globalAlpha = .35 + .25 * Math.sin(now / 300 + k); ctx.fillStyle = OUT_C[a.desfecho]; ctx.beginPath(); ctx.arc(hx, hy, 3.5, 0, 7); ctx.fill(); }
   });
   ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
   ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(nx, Y0); ctx.lineTo(nx, Y0 + CH); ctx.stroke();
@@ -1030,18 +1053,20 @@ function drawMapa(ctx, w, h, d) {
     ctx.fillStyle = '#0b1220'; ctx.fillRect(x, y, TW, TH); ctx.strokeStyle = c; ctx.globalAlpha = .6; ctx.strokeRect(x + .5, y + .5, TW - 1, TH - 1); ctx.globalAlpha = 1;
     const p = [0, ...a.caminho], m = Math.max(d.barreira_atr, ...p.map(Math.abs)), my = y + 40;
     ctx.strokeStyle = '#334155'; ctx.beginPath(); ctx.moveTo(x + 4, my); ctx.lineTo(x + TW - 4, my); ctx.stroke();
-    ctx.strokeStyle = c; ctx.lineWidth = 2; ctx.beginPath();
-    p.forEach((v, j) => { const px = x + 6 + j * (TW - 12) / H, py = my - v / m * 30; j ? ctx.lineTo(px, py) : ctx.moveTo(px, py); }); ctx.stroke();
+    const pts = p.map((v, j) => [x + 6 + j * (TW - 12) / H, my - v / m * 30]), f = mapaFase(now, .1 + k * .03), u = f * (pts.length - 1);
+    ctx.strokeStyle = c; ctx.lineWidth = 2;
+    const [hx, hy] = tracoParcial(ctx, pts, u);
+    const glow = u < pts.length - 1 ? 1 : Math.max(0, 1 - (mapaTempo(now) - mapaFim(.1 + k * .03)) / .12);
+    if (glow > 0) { ctx.globalAlpha = glow; ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(hx, hy, 3, 0, 7); ctx.fill();
+      ctx.fillStyle = c; ctx.globalAlpha = glow * .35; ctx.beginPath(); ctx.arc(hx, hy, 8, 0, 7); ctx.fill(); ctx.globalAlpha = 1; }
     ctx.font = '12px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText(a.quando, x + 4, y + TH - 8);
   });
-  // placar ao vivo contra o Emillion da demo
+  // resultado acumulado no papel
   const pl = d.placar, py = h - 52;
-  ctx.font = PX(12); ctx.fillStyle = '#64748b'; ctx.fillText('PLACAR AO VIVO', RX, py);
-  if (!pl || !pl.dias.length) { ctx.font = '18px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText(`comeca no pregao de ${(pl?.desde || '').split('-').reverse().join('/')}`, RX, py + 30); }
-  else { ctx.font = PX(13);
-    ctx.fillStyle = pl.analogos >= 0 ? '#34d399' : '#f87171'; ctx.fillText(`ANALOGOS ${sgn(pl.analogos)}`, RX, py + 32);
-    ctx.fillStyle = pl.emillion >= 0 ? '#34d399' : '#f87171'; ctx.fillText(`EMILLION ${sgn(pl.emillion)}`, RX + 300, py + 32);
-    ctx.font = '15px monospace'; ctx.fillStyle = '#94a3b8'; ctx.fillText(`pts em ${pl.dias.length} pregao(es)`, RX + 160, py); }
+  ctx.font = PX(12); ctx.fillStyle = '#64748b'; ctx.fillText('NO PAPEL', RX, py);
+  if (pl && pl.dias.length) { ctx.font = PX(13); ctx.fillStyle = pl.analogos >= 0 ? '#34d399' : '#f87171';
+    ctx.fillText(`${sgn(pl.analogos)} PTS`, RX, py + 32); ctx.font = '15px monospace'; ctx.fillStyle = '#94a3b8';
+    ctx.fillText(`em ${pl.dias.length} pregao(es) desde ${pl.desde.split('-').reverse().join('/')}`, RX + 200, py + 30); }
   ctx.font = '14px monospace'; ctx.fillStyle = '#475569';
   ctx.fillText(`barreira ${d.barreira_atr} x ATR = ${fmt(d.barreira_pts)} pts · entra com ${Math.round(d.limiar * 100)} pp de vantagem · sai em 1h`, X0, h - 14);
 }
@@ -1084,7 +1109,7 @@ cube(meet, MCX - .3, .79, TBL.z + 1.2, .6, .02, .4, '#ddd', false);
 cube(meet, MCX - .1, .79, TBL.z + 2.8, .35, .1, .25, '#222', false);
 plant(WT - .6, D - .6, 1.1); plant(MX + .6, .6, .9);
 // TV (a placa "sala de reuniao" saiu: ficava em cima da TV)
-const tvL = canvasTex(1280, 720, drawLiveTV);
+const tvL = canvasTex(1280, 720, (...a) => drawPerfil(...a));
 cube(walls.back2, MCX - 2.3, 1.15, .02, 4.6, 2.62, .12, '#111');
 const tvLMesh = plane(walls.back2, 4.45, 2.5, new THREE.MeshBasicMaterial({ map: tvL.tex, toneMapped: false }), MCX, 2.46, .15);
 const meetLamp = new THREE.PointLight('#ffe2b0', 1.1, 10, 1.4); meetLamp.position.set(MCX, 3.4, 4.5); scene.add(meetLamp);
@@ -1143,26 +1168,25 @@ async function livePoll() {
   const epm = LIVE.idx?.episodes?.at(-1);
   if (epm && LIVE.ok) { const stamp = `${best.d}/${epm.file}/${LIVE.idx.updated}`;
     if (stamp !== LIVE.epStamp) { try { LIVE.ep = await getJSON(`${best.d}/${epm.file}`); LIVE.epStamp = stamp; } catch (e) {} } }
-  tvL.draw();
 }
 livePoll(); setInterval(livePoll, 5000);
 // ---------- clique numa TV: abre em tela cheia, redesenhada na resolucao da tela (nao a textura esticada)
 const ZOOM = { cfg: null, last: 0 };
 const ZOOM_TVS = [
   { mesh: tvAMesh, cfg: () => MAP.ok
-    ? { id: 'mapa', title: '🌦 MAPA DO TEMPO · PREVISAO POR ANALOGOS (SO NO PAPEL)', w: NW, h: NH, fps: 20, draw: (c, w, h) => drawMapa(c, w, h, MAP.d), open: mapPoll,
+    ? { id: 'mapa', title: '🌦 MAPA DO TEMPO · PREVISAO POR ANALOGOS (SO NO PAPEL)', w: NW, h: NH, fps: 30, draw: (c, w, h) => drawMapa(c, w, h, MAP.d), open: mapPoll,
         foot: 'leque: o caminho real que os momentos mais parecidos do passado fizeram na hora seguinte, na escala de hoje (verde subiu, vermelho caiu, cinza ficou de lado) · barras: chances contra o normal (amarelo) · nenhuma ordem e enviada' }
     : studyMode()
     ? { id: 'neural', title: '🧠 REDE NEURAL · DADOS REAIS DO ESTUDO', w: NW, h: NH, fps: NFPS, draw: (c, w, h) => drawNeural(c, w, h, NN.brains[NN.sel], index?.team),
         foot: 'bolinhas: neuronios (ciano = ativado +, magenta = ativado −) · linhas e pulsos: os pesos mais fortes (ciano empurra a favor, magenta contra) · cada candle e real: o que ele acabou de estudar passando pela rede' }
     : { id: 'telao', title: '🖥 TELAO', w: 1024, h: 448, fps: 4, draw: (c, w, h) => drawTV(c, w, h, W3.tvData), foot: '' } },
   { mesh: tvBMesh, cfg: () => placarMode()
-    ? { id: 'placar', title: '🏆 PLACAR · EMILLION × ANALOGOS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawPlacar(c, w, h, MAP.d), open: mapPoll,
-        foot: 'pontos por pregao desde o inicio do placar · azul: Emillion (ordens na conta demo) · roxo: analogos (so no papel) · 👑 = quem esta na frente no total' }
+    ? { id: 'placar', title: '📒 NO PAPEL · RESULTADO DA PREVISAO', w: 512, h: 384, fps: 15, draw: (c, w, h) => drawPlacar(c, w, h, MAP.d), open: mapPoll,
+        foot: 'pontos de cada pregao anotados no papel (nenhuma ordem enviada) · acerto: negocios de hoje que fecharam no lucro · o negocio aberto pisca' }
     : ({ id: 'provas', title: '🏁 PROVAS DO TIME · ULTIMAS 10 RODADAS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawProvas(c, w, h, index?.team?.history || []),
       foot: 'cada barra: resultado do Emillion nos pregoes de teste (nunca estudados) daquela rodada · ★ = alguem foi promovido' }) },
-  { mesh: tvLMesh, cfg: () => ({ id: 'live', title: '📺 SALA DE REUNIAO · EMILLION NA CONTA DEMO', w: 1280, h: 720, fps: 4, draw: drawLiveTV, open: livePoll,
-      foot: 'mercado aberto: tempo real (janela "EMILLION demo"). Fechado: o ultimo pregao. Faixas azul/laranja = Emillion comprado/vendido.' }) },
+  { mesh: tvLMesh, cfg: () => ({ id: 'perfil', title: '🩻 RAIO-X DO DIA · VOLUME POR PRECO', w: 1280, h: 720, fps: 30, draw: drawPerfil, open: bookPoll,
+      foot: 'cada barra: contratos negociados naquele preco hoje (verde = agressao compradora, vermelho = vendedora) · ★ o preco mais negociado · tracejado: preco medio do dia (VWAP) · seta: preco agora' }) },
 ];
 function zoomSize() {
   const cfg = ZOOM.cfg, c = $('tv-c'); if (!cfg) return;
@@ -1296,7 +1320,74 @@ cube(walls.right2, WT - .14, 1.32, 2.4, .12, 2.26, 4.2, '#1b1b1b');
 const tvBookMesh = plane(walls.right2, 4.05, 2.12, new THREE.MeshBasicMaterial({ map: tvBook.tex, toneMapped: false }), WT - .15, 2.45, 4.5, -Math.PI / 2);
 ZOOM_TVS.push({ mesh: tvBookMesh, cfg: () => ({ id: 'book', title: '📊 BOOK DO WIN · AGRESSAO AO VIVO', w: 1024, h: 536, fps: 30, draw: drawBook, open: bookPoll,
   foot: 'escada: lotes parados em cada preco (vermelho vendem, verde compram; PAREDE = o maior) · cabo de guerra: quem comprou ou vendeu a mercado nos ultimos 5 min · bolhas: cada negocio, do tamanho dos lotes · 🐋 = negocio de 100+ lotes' }) });
+// ---------- TV da sala de reuniao: raio-x do dia (volume por preco, separado por quem agrediu)
+const PERF = { shown: {}, hot: {}, prevTot: {}, last: 0 };
+function drawPerfil(ctx, w, h) {
+  const d = BOOK.d, now = performance.now();
+  ctx.fillStyle = '#060a12'; ctx.fillRect(0, 0, w, h);
+  for (let y = 0; y < h; y += 6) { ctx.fillStyle = 'rgba(255,255,255,.02)'; ctx.fillRect(0, y, w, 2); }
+  ctx.font = PX(24); ctx.fillStyle = '#ffd166'; ctx.fillText('RAIO-X DO DIA', 30, 52);
+  ctx.font = PX(11); ctx.fillStyle = '#64748b'; ctx.fillText('VOLUME NEGOCIADO EM CADA PRECO · QUEM AGREDIU', 30, 82);
+  if (!d || !d.perfil?.length) { ctx.font = PX(16); ctx.fillStyle = '#8a96b3'; ctx.fillText('AGUARDANDO O GRAVADOR DE FLUXO', 30, h / 2); return; }
+  const vivo = Date.now() / 1000 - d.t < 30;
+  ctx.font = PX(13); ctx.fillStyle = vivo ? '#ff4d5e' : '#64748b'; ctx.textAlign = 'right';
+  ctx.fillText(vivo ? '● AO VIVO' : 'MERCADO FECHADO', w - 30, 52); ctx.textAlign = 'left';
+  // agrupa os precos em faixas para caber na tela (no maximo ~46 linhas)
+  const pf = d.perfil, lo = pf[0][0], hi = pf.at(-1)[0], step = 5 * Math.max(1, Math.ceil((hi - lo) / 5 / 46));
+  const bins = new Map();
+  let vtot = 0, vwap = 0, buy = 0, sell = 0;
+  pf.forEach(([p, b, s, o]) => { const k = Math.floor(p / step) * step, v = bins.get(k) || [0, 0, 0];
+    v[0] += b; v[1] += s; v[2] += o; bins.set(k, v); const t = b + s + o; vtot += t; vwap += p * t; buy += b; sell += s; });
+  vwap /= Math.max(vtot, 1);
+  const keys = [...bins.keys()].sort((a, b) => b - a), maxV = Math.max(...keys.map(k => bins.get(k).reduce((a, b) => a + b, 0)));
+  const poc = keys.reduce((a, k) => bins.get(k).reduce((x, y) => x + y, 0) > bins.get(a).reduce((x, y) => x + y, 0) ? k : a, keys[0]);
+  const X0 = 30, Y0 = 108, CH = h - Y0 - 30, RH = CH / keys.length, LBL = 120, BW = 760;
+  keys.forEach((k, r) => {
+    const [b, s, o] = bins.get(k), tot = b + s + o, y = Y0 + r * RH;
+    // cresce suave ate o valor novo; a faixa que acabou de negociar acende
+    const sh = PERF.shown[k] ?? 0, cur = sh + (tot - sh) * .12; PERF.shown[k] = cur;
+    if (PERF.prevTot[k] != null && tot > PERF.prevTot[k]) PERF.hot[k] = now;
+    PERF.prevTot[k] = tot;
+    const len = BW * cur / maxV, fb = tot ? b / tot : 0, fs = tot ? s / tot : 0;
+    ctx.fillStyle = '#34d399'; ctx.fillRect(X0 + LBL, y + 1, len * fb, Math.max(1, RH - 2));
+    ctx.fillStyle = '#f87171'; ctx.fillRect(X0 + LBL + len * fb, y + 1, len * fs, Math.max(1, RH - 2));
+    ctx.fillStyle = '#64748b'; ctx.fillRect(X0 + LBL + len * (fb + fs), y + 1, len * (1 - fb - fs), Math.max(1, RH - 2));
+    const hot = PERF.hot[k] ? Math.max(0, 1 - (now - PERF.hot[k]) / 900) : 0;
+    if (hot) { ctx.fillStyle = `rgba(255,209,102,${.45 * hot})`; ctx.fillRect(X0 + LBL, y, len + 6, RH); }
+    if (RH >= 11 || k === poc) { ctx.font = `${Math.min(15, Math.max(10, RH - 2))}px monospace`; ctx.fillStyle = '#94a3b8'; ctx.textAlign = 'right';
+      ctx.fillText(fmt(k), X0 + LBL - 10, y + RH - 2); ctx.textAlign = 'left'; }
+    if (k === poc) { ctx.strokeStyle = '#ffd166'; ctx.lineWidth = 2; ctx.strokeRect(X0 + LBL - 2, y, len + 4, RH);
+      ctx.font = PX(10); ctx.fillStyle = '#ffd166'; ctx.fillText('★ MAIS NEGOCIADO', Math.min(X0 + LBL + len + 14, X0 + LBL + BW - 175), y + RH - 1); }
+  });
+  const yOfP = p => Y0 + (keys[0] + step - p) / (keys[0] + step - keys.at(-1)) * CH;
+  // media do dia (VWAP) e preco atual
+  const yv = yOfP(vwap);
+  ctx.setLineDash([8, 6]); ctx.strokeStyle = '#7dd3fc'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(X0 + LBL, yv); ctx.lineTo(X0 + LBL + BW, yv); ctx.stroke(); ctx.setLineDash([]);
+  ctx.font = PX(9); ctx.fillStyle = '#7dd3fc'; ctx.textAlign = 'right'; ctx.fillText('PRECO MEDIO', X0 + LBL + BW, yv + (Math.abs(yv - yOfP(poc)) < 24 ? 16 : -6)); ctx.textAlign = 'left';
+  if (d.ultimo) { const yp = yOfP(d.ultimo), pulse = 6 + 3 * Math.sin(now / 160);
+    ctx.fillStyle = '#f8fafc'; ctx.beginPath(); ctx.moveTo(X0 + LBL - 4, yp); ctx.lineTo(X0 + LBL - 4 - pulse * 2, yp - pulse); ctx.lineTo(X0 + LBL - 4 - pulse * 2, yp + pulse); ctx.fill(); }
+  // painel lateral
+  const RX = X0 + LBL + BW + 40, cor = v => v > 0 ? '#34d399' : v < 0 ? '#f87171' : '#cbd5e1';
+  const linha = (t, v, c, y, big) => { ctx.font = PX(9); ctx.fillStyle = '#64748b'; ctx.fillText(t, RX, y); ctx.font = PX(big ? 18 : 13); ctx.fillStyle = c; ctx.fillText(v, RX, y + (big ? 30 : 24)); };
+  linha('PRECO AGORA', d.ultimo ? fmt(d.ultimo) : '-', '#f8fafc', 140, true);
+  linha('PRECO MEDIO DO DIA', fmt(Math.round(vwap / 5) * 5), '#7dd3fc', 210);
+  const dist = d.ultimo ? d.ultimo - vwap : 0;
+  linha('AGORA ESTA', dist > 0 ? `${fmt(Math.round(dist))} ACIMA` : dist < 0 ? `${fmt(Math.round(-dist))} ABAIXO` : 'NA MEDIA', cor(dist), 270);
+  linha('MAIS NEGOCIADO', `${fmt(poc)}`, '#ffd166', 330);
+  linha('CONTRATOS HOJE', fmt(Math.round(vtot)), '#e2e8f0', 390);
+  const pb = buy / Math.max(buy + sell, 1);
+  ctx.font = PX(9); ctx.fillStyle = '#64748b'; ctx.fillText('AGRESSAO DO DIA', RX, 450);
+  const BWR = w - RX - 30; ctx.fillStyle = '#f87171'; ctx.fillRect(RX, 462, BWR, 22); ctx.fillStyle = '#34d399'; ctx.fillRect(RX, 462, BWR * pb, 22);
+  ctx.font = PX(10); ctx.fillStyle = '#34d399'; ctx.fillText(`COMPRA ${Math.round(pb * 100)}%`, RX, 508);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#f87171'; ctx.fillText(`${Math.round(100 - pb * 100)}% VENDA`, RX + BWR, 508); ctx.textAlign = 'left';
+  ctx.font = '15px monospace'; ctx.fillStyle = '#64748b';
+  ['verde: comprou a mercado', 'vermelho: vendeu a mercado', 'amarelo piscando: acabou', 'de negociar ali'].forEach((t, k) => ctx.fillText(t, RX, 560 + k * 22));
+}
 function bookTick(now) {
+  if (ZOOM.cfg?.id !== 'perfil' && walls.back2.visible && now - PERF.last >= 1000 / 15) {
+    _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    if (_frus.intersectsObject(tvLMesh)) { PERF.last = now; tvL.draw(); }
+  }
   if (ZOOM.cfg?.id === 'book' || !walls.right2.visible || now - BOOK.last < 1000 / 15) return;
   _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   if (!_frus.intersectsObject(tvBookMesh)) return;
@@ -1409,7 +1500,7 @@ function stepKeys(dt) {
 }
 let provasKey = '';
 function renderProvasTV() {
-  const h = index?.team?.history || [], key = placarMode() ? JSON.stringify(MAP.d.placar) : JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
+  const h = index?.team?.history || [], key = placarMode() ? JSON.stringify([MAP.d.placar, MAP.d.negocios, MAP.d.aberto]) : JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
   if (key === provasKey) return; provasKey = key; tvB.draw(h);
 }
 function drawScreen(j, k, tr) {

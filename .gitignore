@@ -30,3 +30,4 @@ dashboard/data_*/
 dashboard/ativo_*.txt
 dashboard/turnos_*.json
 team_demo_*/
+arquivo_rl/

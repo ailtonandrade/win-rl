@@ -65,6 +65,7 @@ class Ativo:
         self.ticks, self.last_msc, self.book_rows, self.book_on = None, 0, [], False
         self.book = ([], [])
         self.live_msc, self.saldo_dia, self.recent = 0, 0.0, []   # recent: [msc, preco, lotes, agressor]
+        self.perfil, self.abertura = {}, None   # preco -> [lotes agressao compradora, vendedora, outros]
 
     def _day_files(self, day):
         d = OUT / self.prefix
@@ -91,6 +92,16 @@ class Ativo:
         self.last_msc = int(self.ticks["time_msc"].max()) if self.ticks is not None and len(self.ticks) else 0
         self.live_msc, self.recent = self.last_msc, []
         self.saldo_dia = float((self.ticks["agressor"] * self.ticks["volume_real"]).sum()) if self.last_msc else 0.0
+        self.perfil, self.abertura = {}, None
+        if self.last_msc:
+            self.abertura = float(self.ticks["last"].iloc[0])
+            self._somar_perfil(self.ticks["last"].to_numpy(), self.ticks["volume_real"].to_numpy(), self.ticks["agressor"].to_numpy())
+
+    def _somar_perfil(self, price, vol, agr):
+        g = pd.DataFrame({"p": price, "v": vol, "a": agr}).groupby(["p", "a"])["v"].sum()
+        for (pr, a), v in g.items():
+            lv = self.perfil.setdefault(float(pr), [0.0, 0.0, 0.0])
+            lv[0 if a > 0 else 1 if a < 0 else 2] += float(v)
 
     def pull_ticks(self, now):
         start = datetime.fromtimestamp(self.last_msc / 1000, tz=timezone.utc) if self.last_msc else now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -136,6 +147,9 @@ class Ativo:
             new = msc > self.live_msc
             if new.any():
                 self.saldo_dia += float((agr[new] * vol[new]).sum())
+                if self.abertura is None:
+                    self.abertura = float(price[new][0])
+                self._somar_perfil(price[new], vol[new], agr[new])
                 self.recent += [[int(m), float(p), float(v), int(a)] for m, p, v, a in zip(msc[new], price[new], vol[new], agr[new])]
                 self.live_msc = int(msc[new].max())
         corte = self.live_msc - JANELA_MS
@@ -148,7 +162,8 @@ class Ativo:
         dados = {"t": time.time(), "simbolo": self.symbol, "ultimo": self.recent[-1][1] if self.recent else None,
                  "bids": self.book[0], "asks": self.book[1], "fita": self.recent[-FITA:],
                  "saldo_dia": self.saldo_dia, "saldo_1m": saldo(60_000), "saldo_5m": saldo(JANELA_MS),
-                 "compra_5m": compra, "venda_5m": venda}
+                 "compra_5m": compra, "venda_5m": venda, "abertura": self.abertura,
+                 "perfil": [[p, *v] for p, v in sorted(self.perfil.items())]}
         VIVO.mkdir(parents=True, exist_ok=True)
         tmp = VIVO / f"{self.prefix}.json.tmp"
         tmp.write_text(json.dumps(dados), encoding="utf-8")
