@@ -47,6 +47,13 @@ def state(df: pd.DataFrame, cfg: AnalogConfig) -> pd.DataFrame:
     cols["vs_maxima"] = ((df["close"] - g["high"].cummax()) / vol).clip(-15, 0)
     cols["vs_minima"] = ((df["close"] - g["low"].cummin()) / vol).clip(0, 15)
     cols["gap"] = ((day_open - day.map(prev_close)) / vol).clip(-15, 15).fillna(0.0)
+    # "frente fria" vinda de fora: dolar e juros (so quando o df vem com contexto, ver data.add_context)
+    for key in ("wdo", "di"):
+        if f"{key}_close" in df:
+            px = df[f"{key}_close"].ffill()
+            unit = px.diff().rolling(100, min_periods=20).std().replace(0, np.nan)
+            for k in (3, 12):
+                cols[f"{key}_{k}"] = (px.diff(k) / unit).clip(-8, 8).fillna(0.0)
     return pd.DataFrame(cols)
 
 

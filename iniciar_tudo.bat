@@ -5,6 +5,7 @@ rem Janelas (minimizadas):
 rem   EMILLION treino (esta): rodadas de estudo; alterna megazord.ini e megazord_m5x.ini (este fica pausado)
 rem   EMILLION demo : forward test na conta DEMO (megazord_demo.ini), so depois de congelar um time
 rem   EMILLION fluxo: gravador de ticks e book do WIN/WDO (scripts\gravar_fluxo.py)
+rem   EMILLION analogos: previsao por analogos ao vivo, so no papel (scripts\analogos_ao_vivo.py)
 rem Para parar: feche as janelas EMILLION (na demo, Ctrl+C antes zera a posicao).
 rem Nao edite este arquivo com as janelas abertas: o cmd le o .bat enquanto roda.
 cd /d "%~dp0"
@@ -15,6 +16,7 @@ title EMILLION treino
 call :abre_mt5
 start "EMILLION demo" /min "%~f0" megazord_demo.ini demo
 start "EMILLION fluxo" /min "%~f0" fluxo fluxo
+start "EMILLION analogos" /min "%~f0" analogos analogos
 set LOG=logs\autostart.log
 :treino
 for %%I in (megazord.ini megazord_m5x.ini) do (
@@ -28,6 +30,7 @@ goto treino
 title EMILLION %~2
 set CMD=scripts\run.py %~1
 if "%~1"=="fluxo" set CMD=scripts\gravar_fluxo.py
+if "%~1"=="analogos" set CMD=scripts\analogos_ao_vivo.py
 set LOG=logs\autostart_%~2.log
 :loop
 if not "%~2"=="demo" goto roda
