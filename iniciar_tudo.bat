@@ -36,38 +36,6 @@ timeout /t 60 /nobreak > nul
 goto loop
 
 :abre_mt5
-start "EMILLION demo" /min "%~f0" megazord_demo.ini demo
-start "EMILLION fluxo" /min "%~f0" fluxo fluxo
-start "EMILLION analogos" /min "%~f0" analogos analogos
-set LOG=logs\autostart.log
-:treino
-for %%I in (megazord.ini megazord_m5x.ini) do (
-  echo [%date% %time%] iniciando %%I >> %LOG%
-  .venv\Scripts\python.exe -u -W ignore scripts\run.py %%I >> %LOG% 2>&1
-  timeout /t 20 /nobreak > nul
-)
-goto treino
-
-:run
-title EMILLION %~2
-set CMD=scripts\run.py %~1
-if "%~1"=="fluxo" set CMD=scripts\gravar_fluxo.py
-if "%~1"=="analogos" set CMD=scripts\analogos_ao_vivo.py
-set LOG=logs\autostart_%~2.log
-:loop
-if not "%~2"=="demo" goto roda
-if exist team_demo\congelado.json goto roda
-echo [%date% %time%] demo aguardando um time congelado: rode .venv\Scripts\python scripts\congelar_demo.py >> %LOG%
-timeout /t 600 /nobreak > nul
-goto loop
-:roda
-echo [%date% %time%] iniciando %CMD% >> %LOG%
-.venv\Scripts\python.exe -u -W ignore %CMD% >> %LOG% 2>&1
-echo [%date% %time%] saiu com codigo %errorlevel%, reiniciando em 60s >> %LOG%
-timeout /t 60 /nobreak > nul
-goto loop
-
-:abre_mt5
 tasklist /fi "imagename eq terminal64.exe" | find /i "terminal64.exe" > nul && exit /b 0
 set MT5=
 if exist mt5_path.txt set /p MT5=<mt5_path.txt

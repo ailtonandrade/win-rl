@@ -5,7 +5,10 @@
 - a cada candle fechado: chances de sobe / desce / lateral e a decisao no papel, com as mesmas regras do
   backtest (entra na abertura seguinte, stop e alvo na barreira, sai em H candles, zera no fim do dia);
 - negocios fechados vao para logs/analogos_papel.jsonl; o estado atual (mapa do tempo do escritorio)
-  para dashboard/data_analogos/vivo.json.
+  para dashboard/data_analogos/vivo.json;
+- os 5 meteorologistas do escritorio (COMENTARISTAS) opinam a cada candle, cada um do seu jeito e com o
+  proprio papel, em dashboard/data_meteorologistas/. So comentam: quem decide o papel oficial e o Trovao
+  (o analogo de sempre). A votacao entre eles perdeu para ele sozinho no walk-forward (meteorologistas_wf.py).
   scripts/comparar_papel.py compara com o Emillion da conta demo, dia a dia.
 
   python scripts/analogos_ao_vivo.py                     (ao vivo, MT5 aberto)
@@ -42,6 +45,16 @@ PAPEL = ROOT / "logs" / "analogos_papel.jsonl"
 ESTADO = ROOT / "dashboard" / "data_analogos" / "vivo.json"   # o telao do escritorio le daqui
 PLACAR_DESDE = "2026-12-09"  # primeiro pregao com o observador ligado desde a abertura
 FONTE = None
+EQUIPE = ROOT / "dashboard" / "data_meteorologistas"   # bonecos do escritorio
+CTX_SIMBOLOS = {"wdo": "WDO$N", "di": "DI1$N"}
+# (nome, o que ele olha, config); o primeiro e o previsor oficial
+COMENTARISTAS = [
+    ("Trovao", "a ultima hora (decide o papel)", None),
+    ("Moncao", "as ultimas 3 horas", AnalogConfig(janela=36)),
+    ("El Nino", "a ultima hora + dolar e juros", AnalogConfig()),
+    ("Rajada", "so a proxima meia hora", AnalogConfig(horizonte=6)),
+    ("Neblina", "150 analogos (opiniao media)", AnalogConfig(vizinhos=150)),
+]
 CONTEXTO_DIAS = 5           # pregoes anteriores junto do dia, para o desenho e o gap do primeiro candle
 
 p = argparse.ArgumentParser()
@@ -76,10 +89,13 @@ class Fonte:
         self.tf = getattr(mt5, f"TIMEFRAME_{s.timeframe}")
         self.secs = 300 if s.timeframe == "M5" else 60
 
-    def candles(self, n=5000):
+    def candles(self, n=5000, simbolo=None):
         """Candles FECHADOS, no horario de Brasilia (mesma convencao do export e do demo)."""
-        r = self.mt5.copy_rates_from_pos(s.simbolo, self.tf, 0, n)
-        tick = self.mt5.symbol_info_tick(s.simbolo)
+        simbolo = simbolo or s.simbolo
+        if simbolo != s.simbolo:
+            self.mt5.symbol_select(simbolo, True)
+        r = self.mt5.copy_rates_from_pos(simbolo, self.tf, 0, n)
+        tick = self.mt5.symbol_info_tick(simbolo)
         if r is None or len(r) == 0 or tick is None:
             return None, None
         df = pd.DataFrame(r)
@@ -92,17 +108,35 @@ class Fonte:
             "spread": df["spread"].astype("int32")}).reset_index(drop=True), now
 
 
+def parquet_de(simbolo):
+    return ROOT / "data" / simbolo.replace("$", "_") / f"{s.timeframe}.parquet"
+
+
 def atualizar_historico(fonte: Fonte):
-    """Junta os candles do MT5 ao parquet (o treino de RL fazia isso a cada rodada; agora esta pausado)."""
-    novos, _ = fonte.candles()
-    if novos is None:
-        log("MT5 sem candles agora; segue com o historico salvo")
-        return
-    old = pd.read_parquet(PARQUET)
-    df = pd.concat([old, novos]).drop_duplicates("time", keep="last").sort_values("time").reset_index(drop=True)
-    if len(df) > len(old):
-        df.to_parquet(PARQUET, index=False)
-        log(f"historico: +{len(df) - len(old)} candles do MT5 ({PARQUET.relative_to(ROOT)})")
+    """Junta os candles do MT5 ao parquet do WIN e dos mercados de contexto (dolar e juros)."""
+    for sym in [s.simbolo, *CTX_SIMBOLOS.values()]:
+        novos, _ = fonte.candles(simbolo=sym)
+        path = parquet_de(sym)
+        if novos is None or not path.exists():
+            log(f"MT5 sem candles de {sym} agora; segue com o historico salvo")
+            continue
+        old = pd.read_parquet(path)
+        df = pd.concat([old, novos]).drop_duplicates("time", keep="last").sort_values("time").reset_index(drop=True)
+        if len(df) > len(old):
+            df.to_parquet(path, index=False)
+            log(f"historico: +{len(df) - len(old)} candles do MT5 ({path.relative_to(ROOT)})")
+
+
+def com_contexto(df: pd.DataFrame, vivos: dict | None = None) -> pd.DataFrame:
+    """Fechamento do dolar e do juro no candle do WIN (o ultimo ja fechado), do parquet + candles ao vivo."""
+    df = df.sort_values("time").reset_index(drop=True)
+    for key, sym in CTX_SIMBOLOS.items():
+        src = pd.read_parquet(parquet_de(sym))[["time", "close"]]
+        if vivos and vivos.get(key) is not None:
+            src = pd.concat([src, vivos[key][["time", "close"]]]).drop_duplicates("time", keep="last")
+        src = src.rename(columns={"close": f"{key}_close"}).sort_values("time")
+        df = pd.merge_asof(df, src, on="time", direction="backward", tolerance=pd.Timedelta(minutes=15))
+    return df
 
 
 # ----------------------------------------------------------------------------- previsor
@@ -119,6 +153,7 @@ class Previsor:
         days = np.array(sorted(set(dday)))
         sel_days = days[-SELECAO:]
         self.B, self.thr = self._escolher(X, vol, labels, entry, dday, days[:-SELECAO], sel_days)
+        self.X, self.lab, self.entry = X, labels[self.B], entry
         lib = entry
         self.scaler = Scaler(X[lib], cfg)
         self.lib = self.scaler(X[lib])
@@ -230,11 +265,70 @@ class Papel:
         return out
 
 
+# ----------------------------------------------------------------------------- comentaristas
+class Comentaristas:
+    """Os outros 4 meteorologistas: mesma barreira e limiar do Trovao, cada um com o seu estado, a sua
+    biblioteca e o seu papel (so para o escritorio; nada disso vai para o papel oficial)."""
+
+    def __init__(self, prev: Previsor):
+        h, lab, entry = prev.hist, prev.lab, prev.entry
+        rapido = outcomes(h, prev.B * prev.vol, 6)
+        ctx = com_contexto(h)
+        self.m = {}
+        for nome, _, c in COMENTARISTAS[1:]:
+            X = state(ctx, c) if nome == "El Nino" else prev.X if c.janela == cfg.janela else state(h, c)
+            y = np.where(rapido < 0, 2, rapido) if c.horizonte != cfg.horizonte else lab
+            sc = Scaler(X[entry], c)
+            yl = y[entry]
+            self.m[nome] = {"cfg": c, "sc": sc, "lib": sc(X[entry]), "y": yl, "clim": np.bincount(yl, minlength=3) / len(yl)}
+        self.papeis = {nome: Papel(prev.thr, cfg.horizonte) for nome, _, _ in COMENTARISTAS[1:]}
+        self.passos = {}   # indice do candle -> passo do episodio do escritorio
+
+    def prever(self, recent, recent_ctx):
+        out = {}
+        for nome, m in self.m.items():
+            X = state(recent_ctx if nome == "El Nino" else recent, m["cfg"]).iloc[[-1]]
+            idx, dist = neighbours(m["lib"], m["sc"](X), m["cfg"].vizinhos)
+            out[nome] = forecast(m["y"], idx, dist, m["clim"], m["cfg"])[0]
+        return out
+
+
+def voto(pr, thr):
+    edge = pr[0] - pr[1]
+    return 1 if edge >= thr else -1 if edge <= -thr else 0
+
+
+def publicar_equipe(prev, papel, com, bars, fonte_txt):
+    """Episodio ao vivo no formato do time do escritorio (os bonecos): data_meteorologistas/."""
+    hm = lambda t: f"{pd.Timestamp(t):%H:%M}"  # noqa: E731
+    hoje = str(bars["time"].iloc[-1].date())
+    ix = {hm(t): i for i, t in enumerate(bars["time"])}
+    trades = [{"side": t["lado"], "pts": t["pts"], "entry_time": hm(t["entrada_hora"]), "exit_time": hm(t["saida_hora"]),
+               "exit_i": ix.get(hm(t["saida_hora"]), len(bars) - 1)} for t in papel.fechados if t["dia"] == hoje]
+    steps = [com.passos[i] for i in sorted(com.passos) if i < len(bars)]
+    resumo = {"pnl_pts": round(sum(t["pts"] for t in trades), 1), "trades": len(trades), "wins": int(sum(t["pts"] > 0 for t in trades))}
+    ep = {"kind": "team", "day": hoje, "bars": [[hm(r.time), r.open, r.high, r.low, r.close] for r in bars.itertuples()],
+          "steps": steps, "trades": trades, "next": None, "summary": resumo,
+          "team": {"names": [n for n, _, _ in COMENTARISTAS], "olha": [o for _, o, _ in COMENTARISTAS], "enter": len(COMENTARISTAS)}}
+    last = bars.iloc[-1]
+    write_json(EQUIPE / "ep_live.json", ep)
+    write_json(EQUIPE / "tick.json", {"t": hm(last["time"]), "o": last["open"], "h": last["high"], "l": last["low"],
+                                      "c": last["close"], "server": datetime.now().strftime("%H:%M:%S"), "forming": False})
+    write_json(EQUIPE / "index.json", {
+        "mode": "ao_vivo", "title": "Emillion · meteorologistas", "config": {}, "metrics": [], "team": {},
+        "episodes": [{"id": 1, "file": "ep_live.json", "day": hoje, **resumo, "bars": len(bars)}],
+        "live": {"source": fonte_txt, "status": "comentando", "updated": datetime.now().strftime("%H:%M:%S"),
+                 "closed": bool(flags(last["time"])[0]), "broker": None},
+        "updated": time.time()})
+
+
 # ----------------------------------------------------------------------------- loop
 def novo_dia(hist):
     prev = Previsor(hist)
     log(f"previsor pronto: {prev.dias} pregoes de historico, barreira {prev.B} x ATR, limiar {prev.thr:.2f} "
         f"(escolhidos nos ultimos {SELECAO} pregoes)")
+    prev.com = Comentaristas(prev)
+    log(f"comentaristas prontos: {', '.join(n for n, _, _ in COMENTARISTAS)}")
     return prev, Papel(prev.thr, cfg.horizonte)
 
 
@@ -314,14 +408,23 @@ def flags(t):
     return hm >= ULTIMO_CANDLE, t <= last - pd.Timedelta(minutes=ULTIMA_ENTRADA_MIN)
 
 
-def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado):
+def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado, vivos=None):
     """Processa candles novos do dia; ctx = pregoes anteriores (contexto do estado)."""
     dia_pts = sum(t["pts"] for t in papel.fechados if t["dia"] == str(bars["time"].iloc[-1].date()))
+    com = prev.com
+    full_ctx = com_contexto(pd.concat([ctx, bars], ignore_index=True), vivos)
     for i in range(papel.vistos, len(bars)):
         bar = bars.iloc[i]
         recent = pd.concat([ctx, bars.iloc[:i + 1]], ignore_index=True)
         ultimo, cutoff = flags(bar["time"])
         pr, b = prev.prever(recent)
+        outros = com.prever(recent, full_ctx.iloc[:len(ctx) + i + 1])
+        tr_eq = []
+        for nome, _, _ in COMENTARISTAS:
+            pp, pm = (pr, papel) if nome == COMENTARISTAS[0][0] else (outros[nome], com.papeis[nome])
+            if pm is not papel:
+                pm.candle(bar, (pp, b), ultimo, cutoff)
+            tr_eq.append((nome, pp, pm))
         fechados = papel.candle(bar, (pr, b), ultimo, cutoff)
         for tr in fechados:
             dia_pts += tr["pts"]
@@ -332,7 +435,23 @@ def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado):
         if papel.pos:
             aberto = {**papel.trade, "marcado_pts": round(papel.pos * (bar["close"] - papel.trade["entrada"]), 1)}
         relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars.iloc[:i + 1], i == len(bars) - 1)
+        hoje = str(bar["time"].date())
+        tr = []
+        for nome, pp, pm in tr_eq:
+            real = sum(t["pts"] for t in pm.fechados if t["dia"] == hoje)
+            tr.append({"p": [round(float(pp[2]), 3), round(float(pp[0]), 3), round(float(pp[1]), 3)], "want": voto(pp, prev.thr),
+                       "pos": pm.pos, "unreal": round(pm.pos * (bar["close"] - pm.trade["entrada"]), 1) if pm.pos else 0.0,
+                       "pnl": round(real, 1), "trades": sum(t["dia"] == hoje for t in pm.fechados)})
+        wants = [t["want"] for t in tr]
+        com.passos[i] = {"i": i, "pos": papel.pos, "unreal": aberto["marcado_pts"] if aberto else 0.0, "cum_pnl": round(dia_pts, 1),
+                         "votes": {"long": wants.count(1), "short": wants.count(-1), "flat": wants.count(0)}, "tr": tr}
     papel.vistos = len(bars)
+    if simulado:
+        for nome, _, _ in COMENTARISTAS:
+            fs = papel.fechados if nome == COMENTARISTAS[0][0] else com.papeis[nome].fechados
+            log(f"   {nome:8s} {len(fs)} negocios {sum(t['pts'] for t in fs):+.0f} pts")
+    else:
+        publicar_equipe(prev, papel, com, bars, fonte_txt)
 
 
 def simular(dia: str):
@@ -386,7 +505,8 @@ def ao_vivo():
             dia_atual = hoje
         bars = df[df["time"].dt.date == hoje].reset_index(drop=True)
         if len(bars) > papel.vistos:
-            rodar_dia(prev, papel, ctx, bars, "MT5 ao vivo (observacao)", False)
+            vivos = {k: fonte.candles(300, sym)[0] for k, sym in CTX_SIMBOLOS.items()}
+            rodar_dia(prev, papel, ctx, bars, "MT5 ao vivo (observacao)", False, vivos)
         elif agora.strftime("%H:%M") >= FIM_PREGAO and papel.pos:
             # o ultimo candle nao veio (dia especial): zera pelo ultimo preco
             last = bars.iloc[-1]
