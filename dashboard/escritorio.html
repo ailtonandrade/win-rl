@@ -409,7 +409,9 @@ cube(walls.back, WIN[0], WIN[2] - .08, -.18, WIN[1] - WIN[0], .1, .3, '#2b2f36')
 const tvA = canvasTex(1024, 448, drawTV);
 cube(walls.left, .02, 1.25, 1.1, .12, 2.95, 6.45, '#1b1b1b');
 const tvAMesh = plane(walls.left, 6.25, 2.75, new THREE.MeshBasicMaterial({ map: tvA.tex, toneMapped: false }), .15, 2.725, 4.325, Math.PI / 2);
-const tvB = canvasTex(512, 384, drawProvas);
+// fora do treino a escola esta fechada: a TV do fundo vira o placar Emillion x analogos
+const placarMode = () => !studyMode() && MAP.ok;
+const tvB = canvasTex(512, 384, (ctx, w, h, x) => placarMode() ? drawPlacar(ctx, w, h, MAP.d) : drawProvas(ctx, w, h, x));
 cube(walls.back, 5.92, 1.4, .02, 3.25, 2.55, .12, '#1b1b1b');
 const tvBMesh = plane(walls.back, 3.1, 2.4, new THREE.MeshBasicMaterial({ map: tvB.tex, toneMapped: false }), 7.545, 2.675, .15);
 // relogio
@@ -647,6 +649,33 @@ function drawProvas(ctx, w, h, hist) {
   ctx.fillStyle = last.mz_pts >= 0 ? '#2ee66b' : '#ff4d5e'; ctx.font = '26px "Press Start 2P", monospace'; ctx.fillText(`${sgn(last.mz_pts)} PTS`, 16, h - 24);
   ctx.textAlign = 'right'; ctx.font = '18px "Press Start 2P", monospace'; ctx.fillStyle = d > 0 ? '#2ee66b' : d < 0 ? '#ff4d5e' : '#8a96b3';
   ctx.fillText(!prv ? '' : d > 0 ? '▲ SUBINDO' : d < 0 ? '▼ CAINDO' : '= IGUAL', w - 16, h - 24); ctx.textAlign = 'left';
+}
+function drawPlacar(ctx, w, h, d) {
+  const pl = d.placar || { dias: [] }, EM = '#60a5fa', AN = '#c084fc';
+  ctx.fillStyle = '#06121f'; ctx.fillRect(0, 0, w, h);
+  ctx.font = PX(18); ctx.fillStyle = '#7fd4ff'; ctx.fillText('PLACAR', 16, 34);
+  ctx.font = PX(9); ctx.fillStyle = '#64748b'; ctx.fillText(`DESDE ${(pl.desde || '').split('-').reverse().join('/')}`, 160, 34);
+  const ganhou = k => pl.dias.filter(x => k === 'emillion' ? x.emillion > x.analogos : x.analogos > x.emillion).length;
+  const lider = pl.emillion === pl.analogos ? null : pl.emillion > pl.analogos ? 'emillion' : 'analogos';
+  [['EMILLION', 'emillion', EM, 16, 'left'], ['ANALOGOS', 'analogos', AN, w - 16, 'right']].forEach(([n, k, cor, x, al]) => {
+    ctx.textAlign = al; ctx.font = PX(11); ctx.fillStyle = cor; ctx.fillText((lider === k ? '👑 ' : '') + n, x, 66);
+    ctx.font = PX(20); ctx.fillStyle = pl[k] > 0 ? '#2ee66b' : pl[k] < 0 ? '#ff4d5e' : '#cbd5e1'; ctx.fillText(sgn(pl[k] || 0), x, 98);
+    ctx.font = PX(8); ctx.fillStyle = '#8a96b3'; ctx.fillText(`${ganhou(k)} DIA(S) NA FRENTE`, x, 118);
+  });
+  ctx.textAlign = 'center'; ctx.font = PX(14); ctx.fillStyle = '#475569'; ctx.fillText('×', w / 2, 96); ctx.textAlign = 'left';
+  const ds = pl.dias.slice(-8), top = 140, bot = 318, mid = (top + bot) / 2;
+  ctx.fillStyle = '#3a4452'; ctx.fillRect(16, mid, w - 32, 2);
+  if (!ds.length) { ctx.font = PX(10); ctx.fillStyle = '#8a96b3'; ctx.textAlign = 'center'; ctx.fillText('ESPERANDO O 1O NEGOCIO', w / 2, mid - 14); ctx.textAlign = 'left'; }
+  const m = Math.max(1, ...ds.flatMap(x => [Math.abs(x.emillion), Math.abs(x.analogos)])), bw = (w - 40) / Math.max(ds.length, 4);
+  ds.forEach((x, i) => {
+    const x0 = 22 + i * bw, half = (bw - 12) / 2;
+    [[x.emillion, EM, 0], [x.analogos, AN, half + 2]].forEach(([v, cor, dx]) => {
+      const hh = Math.max(2, Math.abs(v) / m * (mid - top - 8)); ctx.fillStyle = cor; ctx.fillRect(x0 + dx, v >= 0 ? mid - hh : mid + 2, half, hh); });
+    ctx.font = '13px monospace'; ctx.fillStyle = '#8a96b3'; ctx.textAlign = 'center';
+    ctx.fillText(x.dia.slice(8, 10) + '/' + x.dia.slice(5, 7), x0 + half, bot + 16); ctx.textAlign = 'left';
+  });
+  ctx.font = '13px monospace'; ctx.fillStyle = EM; ctx.fillText('■ emillion: ordens na conta demo', 16, h - 14);
+  ctx.fillStyle = AN; ctx.textAlign = 'right'; ctx.fillText('■ analogos: so no papel', w - 16, h - 14); ctx.textAlign = 'left';
 }
 // ---------- telao da rede (modo treino): pesos, ativacoes e metricas REAIS de brain_<j>.json
 // A animacao so encena o que esta no arquivo: cada candle estudado (samples) passa pela rede camada a
@@ -1021,6 +1050,7 @@ async function mapPoll() {
   MAP.ok = !!MAP.d && Date.now() / 1000 - MAP.d.updated < 4 * 86400;
   neuralShow(NN.on ?? false);
   if (MAP.ok && ZOOM.cfg?.id !== 'mapa') tvM.draw();
+  renderProvasTV();
 }
 mapPoll(); setInterval(mapPoll, 5000);
 // ---------- sala de reuniao (anexa a direita) com a TV AO VIVO da demo
@@ -1126,7 +1156,10 @@ const ZOOM_TVS = [
     ? { id: 'neural', title: '🧠 REDE NEURAL · DADOS REAIS DO ESTUDO', w: NW, h: NH, fps: NFPS, draw: (c, w, h) => drawNeural(c, w, h, NN.brains[NN.sel], index?.team),
         foot: 'bolinhas: neuronios (ciano = ativado +, magenta = ativado −) · linhas e pulsos: os pesos mais fortes (ciano empurra a favor, magenta contra) · cada candle e real: o que ele acabou de estudar passando pela rede' }
     : { id: 'telao', title: '🖥 TELAO', w: 1024, h: 448, fps: 4, draw: (c, w, h) => drawTV(c, w, h, W3.tvData), foot: '' } },
-  { mesh: tvBMesh, cfg: () => ({ id: 'provas', title: '🏁 PROVAS DO TIME · ULTIMAS 10 RODADAS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawProvas(c, w, h, index?.team?.history || []),
+  { mesh: tvBMesh, cfg: () => placarMode()
+    ? { id: 'placar', title: '🏆 PLACAR · EMILLION × ANALOGOS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawPlacar(c, w, h, MAP.d), open: mapPoll,
+        foot: 'pontos por pregao desde o inicio do placar · azul: Emillion (ordens na conta demo) · roxo: analogos (so no papel) · 👑 = quem esta na frente no total' }
+    : ({ id: 'provas', title: '🏁 PROVAS DO TIME · ULTIMAS 10 RODADAS', w: 512, h: 384, fps: 2, draw: (c, w, h) => drawProvas(c, w, h, index?.team?.history || []),
       foot: 'cada barra: resultado do Emillion nos pregoes de teste (nunca estudados) daquela rodada · ★ = alguem foi promovido' }) },
   { mesh: tvLMesh, cfg: () => ({ id: 'live', title: '📺 SALA DE REUNIAO · EMILLION NA CONTA DEMO', w: 1280, h: 720, fps: 4, draw: drawLiveTV, open: livePoll,
       foot: 'mercado aberto: tempo real (janela "EMILLION demo"). Fechado: o ultimo pregao. Faixas azul/laranja = Emillion comprado/vendido.' }) },
@@ -1376,7 +1409,7 @@ function stepKeys(dt) {
 }
 let provasKey = '';
 function renderProvasTV() {
-  const h = index?.team?.history || [], key = JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
+  const h = index?.team?.history || [], key = placarMode() ? JSON.stringify(MAP.d.placar) : JSON.stringify(h.slice(-10).map(r => [r.round, r.mz_pts]));
   if (key === provasKey) return; provasKey = key; tvB.draw(h);
 }
 function drawScreen(j, k, tr) {
