@@ -1164,16 +1164,111 @@ const BENCH_SEATS = [0, 1, 2].map(k => [TBL.x - .45, TBL.z + .7 + k * 1.4, -Math
   .concat([0, 1].map(k => [TBL.x + TBL.w + .45, TBL.z + 1.4 + k * 1.4, Math.PI / 2]));
 const DOOR = [[W - .35, 7.9], [W + .6, 7.9]];   // passagem entre as salas, no fundo
 const TURNOS = { known: {}, active: null, other: null, otherLast: null };
-const benchSign = canvasTex(512, 160, (ctx, w, h, o) => {
-  ctx.fillStyle = '#10141c'; ctx.fillRect(0, 0, w, h);
-  ctx.font = '18px "Press Start 2P", monospace'; ctx.fillStyle = '#8a96b3'; ctx.fillText('ESPERANDO A VEZ', 18, 36);
-  if (!o) { ctx.fillStyle = '#556'; ctx.fillText('SO UM TIME', 18, 90); return; }
-  ctx.font = '22px "Press Start 2P", monospace'; ctx.fillStyle = '#ffd166'; ctx.fillText(o.rotulo, 18, 80);
-  ctx.font = '16px "Press Start 2P", monospace'; ctx.fillStyle = o.last == null ? '#8a96b3' : o.last >= 0 ? '#2ee66b' : '#ff4d5e';
-  ctx.fillText(o.last == null ? 'SEM PROVA AINDA' : `ULTIMA PROVA ${sgn(o.last)} PTS`, 18, 124);
-});
-benchSign.draw(null);
-{ const s = plane(walls.right2, 2.2, .69, new THREE.MeshBasicMaterial({ map: benchSign.tex, toneMapped: false }), WT - .13, 2.3, 4.5, -Math.PI / 2); s.name = 'benchSign'; }
+// ---------- TV do book (parede da sala de reuniao): book do WIN, cabo de guerra da agressao e fita voando.
+// Dados: dashboard/data_fluxo/WIN.json, escrito a cada segundo pelo gravador de fluxo.
+const BOOK = { d: null, prev: {}, flash: {}, seen: 0, parts: [], baleia: null, rope: .5, bench: null, last: 0 };
+const BALEIA_LOTES = 100;
+const benchSign = { draw: o => { BOOK.bench = o; } };
+async function bookPoll() {
+  let d; try { d = await getJSON('data_fluxo/WIN.json'); } catch (e) { return; }
+  const now = performance.now(), lv = {};
+  [...d.bids, ...d.asks].forEach(([p, v]) => { lv[p] = v; if (BOOK.prev[p] != null && BOOK.prev[p] !== v) BOOK.flash[p] = { t: now, up: v > BOOK.prev[p] }; });
+  BOOK.prev = lv;
+  const novos = d.fita.filter(x => x[0] > BOOK.seen);
+  if (BOOK.seen) novos.slice(-25).forEach((x, k) => {
+    BOOK.parts.push({ t: now + k * 35, lado: x[3], v: x[2], dx: (Math.random() - .5) * 60 });
+    if (x[2] >= BALEIA_LOTES) BOOK.baleia = { t: now, lado: x[3], v: x[2], p: x[1] };
+  });
+  if (d.fita.length) BOOK.seen = d.fita.at(-1)[0];
+  BOOK.d = d;
+}
+bookPoll(); setInterval(bookPoll, 1000);
+function drawBook(ctx, w, h) {
+  const d = BOOK.d, now = performance.now();
+  ctx.fillStyle = '#0b0f17'; ctx.fillRect(0, 0, w, h);
+  ctx.font = PX(16); ctx.fillStyle = '#7fd4ff'; ctx.fillText('BOOK AO VIVO', 20, 34);
+  if (BOOK.bench) { ctx.font = PX(10); ctx.fillStyle = '#ffd166'; ctx.fillText(`ESPERANDO A VEZ: ${BOOK.bench.rotulo}`, 20, h - 12); }
+  if (!d) { ctx.font = PX(12); ctx.fillStyle = '#8a96b3'; ctx.fillText('AGUARDANDO O GRAVADOR DE FLUXO', 20, h / 2); return; }
+  const idade = Date.now() / 1000 - d.t, vivo = idade < 30;
+  ctx.font = PX(10); ctx.fillStyle = '#64748b'; ctx.fillText(d.simbolo || '', 250, 34);
+  ctx.fillStyle = vivo ? '#ff4d5e' : '#64748b';
+  ctx.fillText(vivo ? '● AO VIVO' : `FECHADO · ${new Date(d.t * 1000).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`, w - 210, 34);
+  // ---- escada do book: vendas em cima, compras embaixo, barra proporcional aos lotes
+  const asks = d.asks.slice(0, 10).reverse(), bids = d.bids.slice(0, 10), rows = [...asks.map(x => [...x, -1]), ...bids.map(x => [...x, 1])];
+  const maxV = Math.max(1, ...rows.map(r => r[1])), RH = 22, Y0 = 56, BX = 20, BW = 440, PXC = BX + BW / 2;
+  rows.forEach(([p, v, lado], k) => {
+    const y = Y0 + k * RH + (lado > 0 ? 8 : 0), f = BOOK.flash[p], fa = f ? Math.max(0, 1 - (now - f.t) / 400) : 0;
+    const bw = (BW / 2 - 120) * v / maxV, cor = lado > 0 ? '52,211,153' : '248,113,113';
+    ctx.fillStyle = `rgba(${cor},${.18 + .5 * v / maxV})`;
+    lado > 0 ? ctx.fillRect(PXC - 60 - bw, y, bw, RH - 3) : ctx.fillRect(PXC + 60, y, bw, RH - 3);
+    if (fa) { ctx.fillStyle = f.up ? `rgba(255,209,102,${.5 * fa})` : `rgba(148,163,184,${.3 * fa})`;
+      lado > 0 ? ctx.fillRect(PXC - 60 - bw, y, bw, RH - 3) : ctx.fillRect(PXC + 60, y, bw, RH - 3); }
+    ctx.font = '15px monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#e2e8f0'; ctx.fillText(fmt(p), PXC, y + 15);
+    ctx.fillStyle = `rgb(${cor})`; ctx.textAlign = lado > 0 ? 'right' : 'left';
+    ctx.fillText(fmt(v), lado > 0 ? PXC - 66 - bw : PXC + 66 + bw, y + 15);
+    if (v === maxV) { ctx.font = PX(8); ctx.fillStyle = '#ffd166'; ctx.textAlign = 'left'; ctx.fillText(lado > 0 ? '◀ PAREDE' : 'PAREDE ▶', lado > 0 ? PXC + 70 : BX + 8, y + 14); }
+    ctx.textAlign = 'left';
+  });
+  ctx.strokeStyle = '#334155'; ctx.beginPath(); ctx.moveTo(BX, Y0 + 10 * RH + 3); ctx.lineTo(BX + BW, Y0 + 10 * RH + 3); ctx.stroke();
+  ctx.font = PX(9); ctx.fillStyle = '#f87171'; ctx.fillText('VENDEM', BX, Y0 - 6);
+  ctx.fillStyle = '#34d399'; ctx.fillText('COMPRAM', BX, Y0 + 20 * RH + 26);
+  // ---- cabo de guerra: quem agrediu mais nos ultimos 5 minutos
+  const RX = 500, RW = w - RX - 24, tot = d.compra_5m + d.venda_5m, alvo = tot ? d.compra_5m / tot : .5;
+  BOOK.rope += (alvo - BOOK.rope) * .08;
+  ctx.font = PX(11); ctx.fillStyle = '#cbd5e1'; ctx.fillText('CABO DE GUERRA · 5 MIN', RX, 78);
+  const ry = 112, mid = RX + RW * BOOK.rope;
+  ctx.fillStyle = '#7f1d1d'; ctx.fillRect(RX, ry - 9, RW, 18);
+  ctx.fillStyle = '#065f46'; ctx.fillRect(RX, ry - 9, mid - RX, 18);
+  ctx.fillStyle = '#34d399'; ctx.fillRect(RX, ry - 9, Math.max(0, mid - RX), 5);
+  const wob = Math.sin(now / 90) * 2;
+  ctx.fillStyle = '#ffd166'; ctx.fillRect(mid - 5 + wob, ry - 18, 10, 36);
+  ctx.strokeStyle = '#475569'; ctx.setLineDash([4, 4]); ctx.beginPath(); ctx.moveTo(RX + RW / 2, ry - 22); ctx.lineTo(RX + RW / 2, ry + 22); ctx.stroke(); ctx.setLineDash([]);
+  ctx.font = PX(10); ctx.fillStyle = '#34d399'; ctx.fillText(`COMPRADORES ${Math.round(BOOK.rope * 100)}%`, RX, ry + 42);
+  ctx.textAlign = 'right'; ctx.fillStyle = '#f87171'; ctx.fillText(`${Math.round(100 - BOOK.rope * 100)}% VENDEDORES`, RX + RW, ry + 42); ctx.textAlign = 'left';
+  // ---- saldos (lotes comprados a mercado menos vendidos a mercado)
+  [['1 MIN', d.saldo_1m], ['5 MIN', d.saldo_5m], ['DIA', d.saldo_dia]].forEach(([n, v], k) => {
+    const x = RX + k * RW / 3;
+    ctx.font = PX(8); ctx.fillStyle = '#64748b'; ctx.fillText(`SALDO ${n}`, x, 190);
+    ctx.font = PX(12); ctx.fillStyle = v > 0 ? '#34d399' : v < 0 ? '#f87171' : '#94a3b8'; ctx.fillText((v > 0 ? '▲' : v < 0 ? '▼' : '') + sgn(v), x, 214);
+  });
+  // ---- combo: agressoes seguidas do mesmo lado na fita
+  const fita = d.fita; let combo = 0; const ult = fita.at(-1)?.[3];
+  for (let k = fita.length - 1; k >= 0 && ult && fita[k][3] === ult; k--) combo++;
+  if (combo >= 5) { ctx.font = PX(12); ctx.fillStyle = ult > 0 ? '#34d399' : '#f87171';
+    ctx.globalAlpha = .7 + .3 * Math.sin(now / 120); ctx.fillText(`🔥 COMBO ${ult > 0 ? 'COMPRADOR' : 'VENDEDOR'} x${combo}`, RX, 252); ctx.globalAlpha = 1; }
+  // ---- fita voando: cada negocio sobe como uma bolha (verde = agressao compradora, vermelha = vendedora)
+  const AY0 = 270, AY1 = h - 30, ACX = RX + RW / 2;
+  ctx.save(); ctx.beginPath(); ctx.rect(RX, AY0, RW, AY1 - AY0); ctx.clip();
+  BOOK.parts = BOOK.parts.filter(q => now - q.t < 2200);
+  BOOK.parts.forEach(q => {
+    const a = (now - q.t) / 2200; if (a < 0) return;
+    const r = Math.min(26, 3 + Math.sqrt(q.v) * 2), x = ACX + q.lado * (40 + a * RW * .38) + q.dx, y = AY1 - a * (AY1 - AY0);
+    ctx.globalAlpha = 1 - a; ctx.fillStyle = q.lado > 0 ? '#34d399' : q.lado < 0 ? '#f87171' : '#94a3b8';
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
+    if (q.v >= 20) { ctx.font = '12px monospace'; ctx.fillStyle = '#0b0f17'; ctx.textAlign = 'center'; ctx.fillText(fmt(q.v), x, y + 4); ctx.textAlign = 'left'; }
+  });
+  ctx.globalAlpha = 1; ctx.restore();
+  ctx.font = '22px monospace'; ctx.textAlign = 'center'; ctx.fillStyle = '#f8fafc'; ctx.fillText(d.ultimo ? fmt(d.ultimo) : '-', ACX, AY1 + 22); ctx.textAlign = 'left';
+  // ---- baleia: negocio grande pisca na tela
+  const b = BOOK.baleia, ba = b ? 1 - (now - b.t) / 3000 : 0;
+  if (ba > 0) {
+    ctx.globalAlpha = Math.min(1, ba * 2); ctx.fillStyle = b.lado > 0 ? '#065f46' : '#7f1d1d'; ctx.fillRect(RX, 300, RW, 64);
+    ctx.font = PX(14); ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.fillText(`🐋 BALEIA ${b.lado > 0 ? 'COMPROU' : b.lado < 0 ? 'VENDEU' : 'NEGOCIOU'} ${fmt(b.v)}`, ACX, 330);
+    ctx.font = '16px monospace'; ctx.fillText(`a ${fmt(b.p)}`, ACX, 354); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
+  }
+}
+const tvBook = canvasTex(1024, 536, drawBook);
+cube(walls.right2, WT - .14, 1.32, 2.4, .12, 2.26, 4.2, '#1b1b1b');
+const tvBookMesh = plane(walls.right2, 4.05, 2.12, new THREE.MeshBasicMaterial({ map: tvBook.tex, toneMapped: false }), WT - .15, 2.45, 4.5, -Math.PI / 2);
+ZOOM_TVS.push({ mesh: tvBookMesh, cfg: () => ({ id: 'book', title: '📊 BOOK DO WIN · AGRESSAO AO VIVO', w: 1024, h: 536, fps: 30, draw: drawBook, open: bookPoll,
+  foot: 'escada: lotes parados em cada preco (vermelho vendem, verde compram; PAREDE = o maior) · cabo de guerra: quem comprou ou vendeu a mercado nos ultimos 5 min · bolhas: cada negocio, do tamanho dos lotes · 🐋 = negocio de 100+ lotes' }) });
+function bookTick(now) {
+  if (ZOOM.cfg?.id === 'book' || !walls.right2.visible || now - BOOK.last < 1000 / 15) return;
+  _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  if (!_frus.intersectsObject(tvBookMesh)) return;
+  BOOK.last = now; tvBook.draw();
+}
 
 function clearBench() {
   (W3.bench || []).forEach(a => [a.bubble, a.mood, a.tag].forEach(l => { l.el.remove(); W3.labels = W3.labels.filter(x => x !== l); }));
@@ -1692,7 +1787,7 @@ function loop() {
     if (q.t > 1.6 || q.m.position.y < 0) { scene.remove(q.m); W3.confetti.splice(i, 1); }
   }
   maybeWalk(now); stepWalk(dt); stepSwap(dt); stepKeys(dt);
-  neuralTick(now); zoomTick(now);
+  neuralTick(now); bookTick(now); zoomTick(now);
   // replay: avanca sozinho e passa pro proximo pregao
   if (ep && index?.mode === 'replay' && !studyMode() && now - lastTick >= 1000 / REPLAY_SPEED) {
     const adv = Math.max(1, Math.floor((now - lastTick) / (1000 / REPLAY_SPEED))); lastTick = now;

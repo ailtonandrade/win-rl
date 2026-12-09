@@ -292,12 +292,50 @@ def mode_ao_vivo(s):
         time.sleep(3600)
 
 
+def redirecionar_enquanto_pausado(s):
+    """Com o treino pausado, a porta dele manda pro painel da demo, assim favoritos antigos continuam abrindo.
+    Volta assim que o ini sair do PAUSADO (o autostart sobe o treino de novo e a porta fica livre)."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    demo_ini = ROOT / "megazord_demo.ini"
+    if not demo_ini.exists() or port_busy(s.porta):
+        return
+    destino = load_settings(demo_ini).porta
+    if destino == s.porta:
+        return
+
+    class Redireciona(BaseHTTPRequestHandler):
+        def do_GET(self):
+            host = (self.headers.get("Host") or "localhost").rsplit(":", 1)[0]
+            self.send_response(302)
+            self.send_header("Location", f"http://{host}:{destino}{self.path}")
+            self.end_headers()
+
+        do_HEAD = do_GET
+
+        def log_message(self, *a):
+            pass
+
+    try:
+        srv = ThreadingHTTPServer(("0.0.0.0" if s.acesso_rede else "127.0.0.1", s.porta), Redireciona)
+    except OSError:
+        return
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    print(f"{Path(INI).name} esta PAUSADO: porta {s.porta} redireciona pro painel da demo na {destino}.", flush=True)
+    while load_settings(Path(INI)).pausado:
+        time.sleep(30)
+    srv.shutdown()
+    srv.server_close()
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1:  # outro arquivo de configuracao (ex.: testes)
         INI = str(Path(sys.argv[1]).resolve())
     s = load_settings(Path(INI))
     (ROOT / "logs").mkdir(exist_ok=True)
     if s.pausado:
+        redirecionar_enquanto_pausado(s)
         raise SystemExit(f"{Path(INI).name} esta PAUSADO = true, nada a fazer.")
     print(f"EMILLION | modo {s.modo} | {s.timeframe} | {s.traders} traders | entra com {s.votos_para_entrar}, mantem com {s.votos_para_manter}"
           f" | CONECTAR_MT5={s.conectar_mt5} ENVIAR_ORDENS={s.enviar_ordens}")

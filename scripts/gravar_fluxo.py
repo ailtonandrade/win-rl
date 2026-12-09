@@ -4,12 +4,16 @@ Roda sem parar junto com o autostart. Somente leitura, nunca manda ordem.
 - ticks de negocio (preco, lotes, agressor comprador/vendedor) do contrato vigente de cada ativo,
   salvos a cada poucos minutos em data/fluxo/<ATIVO>/ticks_AAAA-MM-DD.parquet;
 - fotos do book (NIVEIS_BOOK de cada lado) a cada segundo com o mercado aberto,
-  em data/fluxo/<ATIVO>/book_AAAA-MM-DD.parquet.
+  em data/fluxo/<ATIVO>/book_AAAA-MM-DD.parquet;
+- a cada segundo, um retrato ao vivo (book + ultimos negocios + saldo de agressao) do AO_VIVO
+  em dashboard/data_fluxo/<ATIVO>.json, para a TV de book do escritorio.
 Uso: python scripts/gravar_fluxo.py [ATIVO ...]   (padrao: WIN WDO)
 """
+import json
+import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import MetaTrader5 as mt5
@@ -22,6 +26,10 @@ PREFIXES = sys.argv[1:] or ["WIN", "WDO"]
 NIVEIS_BOOK = 10
 SALVAR_A_CADA = 120          # segundos entre gravacoes em disco
 ABERTURA, FECHAMENTO = (8, 55), (18, 35)   # horario do servidor em que o book e fotografado
+AO_VIVO = "WIN"
+VIVO = ROOT / "dashboard" / "data_fluxo"
+FITA = 40                    # negocios mais recentes mandados pro painel
+JANELA_MS = 5 * 60 * 1000    # saldo de agressao recente
 
 
 def log(msg):
@@ -55,6 +63,8 @@ class Ativo:
     def __init__(self, prefix):
         self.prefix, self.symbol, self.day = prefix, None, None
         self.ticks, self.last_msc, self.book_rows, self.book_on = None, 0, [], False
+        self.book = ([], [])
+        self.live_msc, self.saldo_dia, self.recent = 0, 0.0, []   # recent: [msc, preco, lotes, agressor]
 
     def _day_files(self, day):
         d = OUT / self.prefix
@@ -79,6 +89,8 @@ class Ativo:
         tf, _ = self._day_files(day)
         self.ticks = pd.read_parquet(tf) if tf.exists() else None
         self.last_msc = int(self.ticks["time_msc"].max()) if self.ticks is not None and len(self.ticks) else 0
+        self.live_msc, self.recent = self.last_msc, []
+        self.saldo_dia = float((self.ticks["agressor"] * self.ticks["volume_real"]).sum()) if self.last_msc else 0.0
 
     def pull_ticks(self, now):
         start = datetime.fromtimestamp(self.last_msc / 1000, tz=timezone.utc) if self.last_msc else now.replace(hour=0, minute=0, second=0, microsecond=0)
@@ -104,12 +116,46 @@ class Ativo:
             return
         bids = sorted((x for x in b if x.type in (mt5.BOOK_TYPE_BUY, mt5.BOOK_TYPE_BUY_MARKET)), key=lambda x: -x.price)[:NIVEIS_BOOK]
         asks = sorted((x for x in b if x.type in (mt5.BOOK_TYPE_SELL, mt5.BOOK_TYPE_SELL_MARKET)), key=lambda x: x.price)[:NIVEIS_BOOK]
+        self.book = ([[x.price, x.volume_dbl] for x in bids], [[x.price, x.volume_dbl] for x in asks])
         row = {"t": now.timestamp()}
         for side, lv in (("bid", bids), ("ask", asks)):
             for k in range(NIVEIS_BOOK):
                 row[f"{side}_p{k}"] = lv[k].price if k < len(lv) else np.nan
                 row[f"{side}_v{k}"] = lv[k].volume_dbl if k < len(lv) else np.nan
         self.book_rows.append(row)
+
+    def publish(self, now):
+        """Retrato ao vivo para o painel. Le os negocios por conta propria (o arquivo do dia so e gravado
+        a cada SALVAR_A_CADA) e nunca mexe no que vai para o disco."""
+        start = datetime.fromtimestamp(self.live_msc / 1000, tz=timezone.utc) if self.live_msc else now.replace(hour=0, minute=0, second=0, microsecond=0)
+        r = mt5.copy_ticks_range(self.symbol, start, now + timedelta(minutes=1), mt5.COPY_TICKS_TRADE)
+        if r is not None and len(r):
+            msc, price, vol = r["time_msc"].astype(np.int64), r["last"], r["volume_real"]
+            flags = np.asarray(r["flags"]).astype(np.int64)
+            agr = np.where(flags & mt5.TICK_FLAG_BUY, 1, np.where(flags & mt5.TICK_FLAG_SELL, -1, 0))
+            new = msc > self.live_msc
+            if new.any():
+                self.saldo_dia += float((agr[new] * vol[new]).sum())
+                self.recent += [[int(m), float(p), float(v), int(a)] for m, p, v, a in zip(msc[new], price[new], vol[new], agr[new])]
+                self.live_msc = int(msc[new].max())
+        corte = self.live_msc - JANELA_MS
+        self.recent = [x for x in self.recent if x[0] >= corte]
+        def saldo(ms):
+            lim = self.live_msc - ms
+            return sum(x[2] * x[3] for x in self.recent if x[0] >= lim)
+        compra = sum(x[2] for x in self.recent if x[3] > 0)
+        venda = sum(x[2] for x in self.recent if x[3] < 0)
+        dados = {"t": time.time(), "simbolo": self.symbol, "ultimo": self.recent[-1][1] if self.recent else None,
+                 "bids": self.book[0], "asks": self.book[1], "fita": self.recent[-FITA:],
+                 "saldo_dia": self.saldo_dia, "saldo_1m": saldo(60_000), "saldo_5m": saldo(JANELA_MS),
+                 "compra_5m": compra, "venda_5m": venda}
+        VIVO.mkdir(parents=True, exist_ok=True)
+        tmp = VIVO / f"{self.prefix}.json.tmp"
+        tmp.write_text(json.dumps(dados), encoding="utf-8")
+        try:
+            os.replace(tmp, VIVO / f"{self.prefix}.json")
+        except PermissionError:  # o painel estava lendo o arquivo: fica pro proximo segundo
+            pass
 
     def flush(self):
         if self.day is None:
@@ -144,6 +190,8 @@ def main():
                     a.start_day(day)
                 if ABERTURA <= (now.hour, now.minute) <= FECHAMENTO:
                     a.snap_book(now)
+                    if a.prefix == AO_VIVO:
+                        a.publish(now)
             if time.time() - last_save > SALVAR_A_CADA:
                 for a in ativos:
                     now = a.server_now()
