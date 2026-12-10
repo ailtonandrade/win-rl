@@ -7,8 +7,11 @@
 - negocios fechados vao para logs/analogos_papel.jsonl; o estado atual (mapa do tempo do escritorio)
   para dashboard/data_analogos/vivo.json;
 - os 5 meteorologistas do escritorio (COMENTARISTAS) opinam a cada candle, cada um do seu jeito e com o
-  proprio papel, em dashboard/data_meteorologistas/. So comentam: quem decide o papel oficial e o Trovao
-  (o analogo de sempre). A votacao entre eles perdeu para ele sozinho no walk-forward (meteorologistas_wf.py).
+  proprio papel, em dashboard/data_meteorologistas/. O papel oficial e do TIME no formato confirmacao:
+  o Trovao (o analogo de sempre) propoe e so entra se pelo menos MIN_CONFIRMA colegas apostarem no mesmo
+  lado; barreira e limiar sao escolhidos ja nesse formato. No walk-forward (meteorologistas_wf.py) ele ganhou
+  um pouco menos que o Trovao sozinho, com 36% menos negocios e pior dia e queda maxima menores;
+  a votacao por maioria e o veto perderam.
   scripts/comparar_papel.py compara com o Emillion da conta demo, dia a dia.
 
   python scripts/analogos_ao_vivo.py                     (ao vivo, MT5 aberto)
@@ -49,12 +52,13 @@ EQUIPE = ROOT / "dashboard" / "data_meteorologistas"   # bonecos do escritorio
 CTX_SIMBOLOS = {"wdo": "WDO$N", "di": "DI1$N"}
 # (nome, o que ele olha, config); o primeiro e o previsor oficial
 COMENTARISTAS = [
-    ("Trovao", "a ultima hora (decide o papel)", None),
+    ("Trovao", "a ultima hora (propoe as entradas)", None),
     ("Moncao", "as ultimas 3 horas", AnalogConfig(janela=36)),
     ("El Nino", "a ultima hora + dolar e juros", AnalogConfig()),
     ("Rajada", "so a proxima meia hora", AnalogConfig(horizonte=6)),
     ("Neblina", "150 analogos (opiniao media)", AnalogConfig(vizinhos=150)),
 ]
+MIN_CONFIRMA = 1            # colegas no mesmo lado do Trovao para o time entrar
 CONTEXTO_DIAS = 5           # pregoes anteriores junto do dia, para o desenho e o gap do primeiro candle
 
 p = argparse.ArgumentParser()
@@ -149,6 +153,15 @@ class Previsor:
         vol = atr(self.hist).to_numpy()
         labels = {B: outcomes(self.hist, B * vol, cfg.horizonte) for B in BARREIRAS}
         entry = labels[BARREIRAS[0]] >= 0
+        ctx = com_contexto(self.hist)
+        self.membros = {}
+        for nome, _, c in COMENTARISTAS[1:]:
+            Xm = state(ctx, c) if nome == "El Nino" else X if c.janela == cfg.janela else state(self.hist, c)
+            if c.horizonte != cfg.horizonte:  # sem desfecho no horizonte curto conta como lateral
+                ym = {B: np.where((o := outcomes(self.hist, B * vol, c.horizonte)) < 0, 2, o) for B in BARREIRAS}
+            else:
+                ym = labels
+            self.membros[nome] = (c, Xm, ym)
         dday = self.hist["time"].dt.date.to_numpy()
         days = np.array(sorted(set(dday)))
         sel_days = days[-SELECAO:]
@@ -170,6 +183,10 @@ class Previsor:
         q = np.flatnonzero(np.isin(dday, sel_days) & entry)
         sc = Scaler(X[lib], cfg)
         idx, dist = neighbours(sc(X[lib]), sc(X.iloc[q]), cfg.vizinhos)
+        viz = {}
+        for nome, (c, Xm, ym) in self.membros.items():
+            scm = Scaler(Xm[lib], c)
+            viz[nome] = (c, ym) + neighbours(scm(Xm[lib]), scm(Xm.iloc[q]), c.vizinhos)
         rows = np.flatnonzero(lib)
         sel = self.hist[np.isin(dday, sel_days)]
         times = self.hist["time"].to_numpy()
@@ -177,8 +194,13 @@ class Previsor:
         for B in BARREIRAS:
             y = labels[B][rows]
             pr = forecast(y, idx, dist, np.bincount(y, minlength=3) / len(y), cfg)
-            probs = {times[r]: (pr[k], round(B * vol[r] / 5) * 5) for k, r in enumerate(q)}
+            po = []
+            for c, ym, im, dm in viz.values():
+                yo = ym[B][rows]
+                po.append(forecast(yo, im, dm, np.bincount(yo, minlength=3) / len(yo), c))
             for thr in LIMIARES:
+                pc, _ = confirmar(pr, po, thr)
+                probs = {times[r]: (pc[k], round(B * vol[r] / 5) * 5) for k, r in enumerate(q)}
                 sm = backtest.run(sel, AnalogTrader(probs, thr, cfg.horizonte)).summary()
                 if sm["trades"] and sm["trades/dia"] >= MIN_TRADES_DIA and (best is None or sm["total pts"] > best[2]):
                     best = (B, thr, sm["total pts"])
@@ -267,21 +289,17 @@ class Papel:
 
 # ----------------------------------------------------------------------------- comentaristas
 class Comentaristas:
-    """Os outros 4 meteorologistas: mesma barreira e limiar do Trovao, cada um com o seu estado, a sua
-    biblioteca e o seu papel (so para o escritorio; nada disso vai para o papel oficial)."""
+    """Os outros 4 meteorologistas: mesma barreira e limiar do time, cada um com o seu estado e a sua
+    biblioteca. Cada um dos 5 (Trovao inclusive) tem um papel proprio, como se operasse sozinho."""
 
     def __init__(self, prev: Previsor):
-        h, lab, entry = prev.hist, prev.lab, prev.entry
-        rapido = outcomes(h, prev.B * prev.vol, 6)
-        ctx = com_contexto(h)
+        entry = prev.entry
         self.m = {}
-        for nome, _, c in COMENTARISTAS[1:]:
-            X = state(ctx, c) if nome == "El Nino" else prev.X if c.janela == cfg.janela else state(h, c)
-            y = np.where(rapido < 0, 2, rapido) if c.horizonte != cfg.horizonte else lab
+        for nome, (c, X, ym) in prev.membros.items():
             sc = Scaler(X[entry], c)
-            yl = y[entry]
+            yl = ym[prev.B][entry]
             self.m[nome] = {"cfg": c, "sc": sc, "lib": sc(X[entry]), "y": yl, "clim": np.bincount(yl, minlength=3) / len(yl)}
-        self.papeis = {nome: Papel(prev.thr, cfg.horizonte) for nome, _, _ in COMENTARISTAS[1:]}
+        self.papeis = {nome: Papel(prev.thr, cfg.horizonte) for nome, _, _ in COMENTARISTAS}
         self.passos = {}   # indice do candle -> passo do episodio do escritorio
 
     def prever(self, recent, recent_ctx):
@@ -296,6 +314,20 @@ class Comentaristas:
 def voto(pr, thr):
     edge = pr[0] - pr[1]
     return 1 if edge >= thr else -1 if edge <= -thr else 0
+
+
+def confirmar(pr, outros, thr):
+    """Formato confirmacao: onde o Trovao aposta num lado e menos de MIN_CONFIRMA colegas concordam, a
+    previsao vira lateral (nao entra). pr (n, 3), outros: lista de (n, 3). Devolve (pr, quantos concordam)."""
+    e = pr[:, 0] - pr[:, 1]
+    lider = np.where(e >= thr, 1, np.where(e <= -thr, -1, 0))
+    a_favor = np.zeros(len(pr), int)
+    for o in outros:
+        eo = o[:, 0] - o[:, 1]
+        a_favor += (np.where(eo >= thr, 1, np.where(eo <= -thr, -1, 0)) == lider) & (lider != 0)
+    out = pr.copy()
+    out[(lider != 0) & (a_favor < MIN_CONFIRMA)] = (0, 0, 1)
+    return out, a_favor
 
 
 def publicar_equipe(prev, papel, com, bars, fonte_txt):
@@ -353,9 +385,11 @@ def placar(desde=PLACAR_DESDE):
             "analogos": round(sum(an.values())), "emillion": round(sum(em.values()))}
 
 
-def relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars, publicar):
+def relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars, publicar, dec=None):
     acao = "sem sinal"
-    if papel.pending and papel.pending[0]:
+    if dec and not dec["entra"]:
+        acao = f"Trovao queria {'COMPRAR' if dec['lado'] > 0 else 'VENDER'}, ninguem confirmou: fica de fora"
+    elif papel.pending and papel.pending[0]:
         acao = f"{'COMPRA' if papel.pending[0] > 0 else 'VENDE'} no papel na abertura (stop/alvo {papel.pending[1]:.0f})"
     elif papel.pending:
         acao = "zera no papel (tempo esgotado)"
@@ -371,7 +405,7 @@ def relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars, publicar)
         "dia": hoje, "candle": hm(bar["time"]), "preco": bar["close"], "encerrado": bool(flags(bar["time"])[0]),
         "chances": dict(zip(CLASSES, map(float, pr))), "clima": dict(zip(CLASSES, map(float, prev.clim))),
         "barreira_pts": b, "barreira_atr": prev.B, "limiar": prev.thr, "horizonte": cfg.horizonte,
-        "acao": acao, "posicao": pos, "aberto": aberto and {**aberto, "entrada_hora": hm(aberto["entrada_hora"])},
+        "acao": acao, "posicao": pos, "decisao": dec, "aberto": aberto and {**aberto, "entrada_hora": hm(aberto["entrada_hora"])},
         "dia_pts": dia_pts, "atr": float(atr(bars).iloc[-1]) if len(bars) else None,
         "bars": [[hm(r.time), r.open, r.high, r.low, r.close] for r in bars.itertuples()],
         "negocios": [{**t, "entrada_hora": hm(t["entrada_hora"]), "saida_hora": hm(t["saida_hora"])}
@@ -399,6 +433,7 @@ def gravar(fechados, simulado):
             if tr["entrada_hora"] in seen:
                 continue
             tr["retroativo"] = bool(pd.Timestamp(tr["entrada_hora"]) < INICIO - pd.Timedelta(minutes=10))
+            tr["modo"] = "confirmacao"
             f.write(json.dumps(tr, ensure_ascii=False) + "\n")
 
 
@@ -419,13 +454,18 @@ def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado, vivos=None):
         ultimo, cutoff = flags(bar["time"])
         pr, b = prev.prever(recent)
         outros = com.prever(recent, full_ctx.iloc[:len(ctx) + i + 1])
+        pc = confirmar(np.asarray(pr)[None], [np.asarray(outros[n])[None] for n in outros], prev.thr)[0][0]
         tr_eq = []
         for nome, _, _ in COMENTARISTAS:
-            pp, pm = (pr, papel) if nome == COMENTARISTAS[0][0] else (outros[nome], com.papeis[nome])
-            if pm is not papel:
-                pm.candle(bar, (pp, b), ultimo, cutoff)
+            pp, pm = (pr if nome == COMENTARISTAS[0][0] else outros[nome]), com.papeis[nome]
+            pm.candle(bar, (pp, b), ultimo, cutoff)
             tr_eq.append((nome, pp, pm))
-        fechados = papel.candle(bar, (pr, b), ultimo, cutoff)
+        fechados = papel.candle(bar, (pc, b), ultimo, cutoff)
+        # a proposta do Trovao e quem confirmou: so conta com o time zerado (e quando ele decide entrar ou nao)
+        lado, dec = voto(pr, prev.thr), None
+        if lado and papel.pos == 0 and not ultimo:
+            quem = [n for n in outros if voto(outros[n], prev.thr) == lado]
+            dec = {"lado": lado, "confirmaram": quem, "entra": len(quem) >= MIN_CONFIRMA}
         for tr in fechados:
             dia_pts += tr["pts"]
             log(f"   negocio no papel: {'compra' if tr['lado'] > 0 else 'venda'} {tr['entrada']:,.0f} -> "
@@ -434,7 +474,7 @@ def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado, vivos=None):
         aberto = None
         if papel.pos:
             aberto = {**papel.trade, "marcado_pts": round(papel.pos * (bar["close"] - papel.trade["entrada"]), 1)}
-        relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars.iloc[:i + 1], i == len(bars) - 1)
+        relatar(prev, papel, bar, pr, b, dia_pts, aberto, fonte_txt, bars.iloc[:i + 1], i == len(bars) - 1, dec)
         hoje = str(bar["time"].date())
         tr = []
         for nome, pp, pm in tr_eq:
@@ -444,12 +484,14 @@ def rodar_dia(prev, papel, ctx, bars, fonte_txt, simulado, vivos=None):
                        "pnl": round(real, 1), "trades": sum(t["dia"] == hoje for t in pm.fechados)})
         wants = [t["want"] for t in tr]
         com.passos[i] = {"i": i, "pos": papel.pos, "unreal": aberto["marcado_pts"] if aberto else 0.0, "cum_pnl": round(dia_pts, 1),
-                         "votes": {"long": wants.count(1), "short": wants.count(-1), "flat": wants.count(0)}, "tr": tr}
+                         "votes": {"long": wants.count(1), "short": wants.count(-1), "flat": wants.count(0)}, "tr": tr,
+                         "decisao": dec}
     papel.vistos = len(bars)
     if simulado:
+        log(f"   {'TIME':8s} {len(papel.fechados)} negocios {sum(t['pts'] for t in papel.fechados):+.0f} pts (oficial)")
         for nome, _, _ in COMENTARISTAS:
-            fs = papel.fechados if nome == COMENTARISTAS[0][0] else com.papeis[nome].fechados
-            log(f"   {nome:8s} {len(fs)} negocios {sum(t['pts'] for t in fs):+.0f} pts")
+            fs = com.papeis[nome].fechados
+            log(f"   {nome:8s} {len(fs)} negocios {sum(t['pts'] for t in fs):+.0f} pts (sozinho)")
     else:
         publicar_equipe(prev, papel, com, bars, fonte_txt)
 
@@ -466,10 +508,13 @@ def simular(dia: str):
     papel.vistos = 0
     ctx = hist[hist["time"].dt.date.isin(sorted(hist["time"].dt.date.unique())[-CONTEXTO_DIAS:])]
     rodar_dia(prev, papel, ctx, bars, f"replay {dia}", True)
-    # conferencia: o mesmo dia pelo backtest oficial tem que dar os mesmos negocios
+    # conferencia: o mesmo dia pelo backtest oficial (com a confirmacao) tem que dar os mesmos negocios
+    full_ctx = com_contexto(pd.concat([ctx, bars], ignore_index=True))
     probs = {}
     for i in range(len(bars)):
-        probs[bars["time"].iloc[i]] = prev.prever(pd.concat([ctx, bars.iloc[:i + 1]], ignore_index=True))
+        pr, b = prev.prever(pd.concat([ctx, bars.iloc[:i + 1]], ignore_index=True))
+        outros = prev.com.prever(pd.concat([ctx, bars.iloc[:i + 1]], ignore_index=True), full_ctx.iloc[:len(ctx) + i + 1])
+        probs[bars["time"].iloc[i]] = (confirmar(np.asarray(pr)[None], [np.asarray(o)[None] for o in outros.values()], prev.thr)[0][0], b)
     ref = backtest.run(bars, AnalogTrader(probs, prev.thr, cfg.horizonte)).frame()
     mine = [t["pts"] for t in papel.fechados]
     ok = len(ref) == len(mine) and np.allclose(sorted(ref["pts"]) if len(ref) else [], sorted(mine))

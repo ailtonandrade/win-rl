@@ -12,6 +12,11 @@ Mesmas janelas e mesma regra de escolha do analogos_wf.py: nada do teste nem do 
 Compara: cada meteorologista sozinho, a votacao e a media das previsoes; e mede quanto eles concordam
 (votacao so ajuda se eles erram em momentos diferentes).
 
+Formatos de time em que o Curto e o capitao (so ele propoe entrada) e os outros 4 opinam no mesmo limiar:
+  VETO     : nao entra se OPOSICAO_VETO ou mais colegas apostam no lado contrario
+  CONFIRMA : so entra se pelo menos 1 colega aposta no mesmo lado
+  TAMANHO  : entradas do Curto, com 1 contrato + 1 por colega que concorda (no maximo 3)
+
   python scripts/meteorologistas_wf.py [--threads N]
 """
 import argparse
@@ -37,6 +42,8 @@ LIMIARES = [.05, .10, .15, .20, .25, .30]
 MIN_TRADES_DIA = 0.5
 JANELA, SELECAO, BIBLIOTECA_MIN = 60, 120, 240
 VOTOS_PARA_ENTRAR = 3
+OPOSICAO_VETO = 2
+MAX_CONTRATOS = 3
 H = AnalogConfig.horizonte
 
 ap = argparse.ArgumentParser()
@@ -111,7 +118,37 @@ def media(preds, B):
     return np.mean([preds[n][B] for n in NOMES], axis=0)
 
 
-ESTRATEGIAS = NOMES + ["VOTACAO", "MEDIA"]
+def apoio(preds, B, thr):
+    """Por linha: quantos colegas apostam no lado do capitao e quantos no lado contrario."""
+    e = np.stack([preds[n][B][:, 0] - preds[n][B][:, 1] for n in NOMES])
+    v = np.where(e >= thr, 1, np.where(e <= -thr, -1, 0))
+    lider, outros = v[0], v[1:]
+    return lider, (outros == lider).sum(0) * (lider != 0), (outros == -lider).sum(0) * (lider != 0)
+
+
+def capitao(preds, B, thr, modo):
+    lider, a_favor, contra = apoio(preds, B, thr)
+    barra = (lider != 0) & ((contra >= OPOSICAO_VETO) if modo == "VETO" else (a_favor < 1))
+    p = preds[NOMES[0]][B].copy()
+    p[barra] = (0, 0, 1)
+    return p
+
+
+def contratos(f, q, preds, B, thr):
+    """TAMANHO: o candle de entrada e o seguinte ao sinal, no mesmo dia."""
+    _, a_favor, _ = apoio(preds, B, thr)
+    n = {}
+    for k, r in enumerate(q):
+        if r + 1 < len(times) and dday[r + 1] == dday[r]:
+            n[pd.Timestamp(times[r + 1])] = 1 + min(MAX_CONTRATOS - 1, int(a_favor[k]))
+    f = f.copy()
+    f["contratos"] = [n.get(pd.Timestamp(t), 1) for t in f["entry_time"]] if len(f) else []
+    f["pts"] = f["pts"] * f["contratos"] if len(f) else f["pts"]
+    return f
+
+
+TIMES = ["VETO", "CONFIRMA", "TAMANHO"]
+ESTRATEGIAS = NOMES + ["VOTACAO", "MEDIA"] + TIMES
 
 
 def candidatos(preds, est):
@@ -122,6 +159,8 @@ def candidatos(preds, est):
                 yield B, thr, votacao(preds, B, thr), .5
             elif est == "MEDIA":
                 yield B, thr, media(preds, B), thr
+            elif est in ("VETO", "CONFIRMA"):
+                yield B, thr, capitao(preds, B, thr, est), thr
             else:
                 yield B, thr, preds[est][B], thr
 
@@ -136,6 +175,9 @@ for k, st in enumerate(starts):
     q, preds = predict(days[:st - SELECAO], sel)
     escolha = {}
     for est in ESTRATEGIAS:
+        if est == "TAMANHO":  # mesmas entradas do capitao; o time so mexe no tamanho
+            escolha[est] = escolha[NOMES[0]]
+            continue
         best = None
         for B, thr, p, tthr in candidatos(preds, est):
             sm = run(q, p, B, tthr, sel).summary()
@@ -149,8 +191,12 @@ for k, st in enumerate(starts):
     row = {"janela": k + 1, "de": str(test[0]), "ate": str(test[-1])}
     for est in ESTRATEGIAS:
         B, thr = escolha[est]
-        p = votacao(preds, B, thr) if est == "VOTACAO" else media(preds, B) if est == "MEDIA" else preds[est][B]
+        p = (votacao(preds, B, thr) if est == "VOTACAO" else media(preds, B) if est == "MEDIA"
+             else capitao(preds, B, thr, est) if est in ("VETO", "CONFIRMA")
+             else preds[NOMES[0]][B] if est == "TAMANHO" else preds[est][B])
         f = run(q, p, B, .5 if est == "VOTACAO" else thr, test).frame()
+        if est == "TAMANHO":
+            f = contratos(f, q, preds, B, thr)
         frames[est].append(f)
         row[est] = {"escolha": f"{B}/{thr:.2f}", "trades": len(f), "pts": round(f["pts"].sum()) if len(f) else 0}
     rows.append(row)
@@ -160,8 +206,14 @@ for k, st in enumerate(starts):
 
 def total(fs, label):
     f = pd.concat([x for x in fs if len(x)], ignore_index=True)
+    n = f.pop("contratos") if "contratos" in f else pd.Series(1, index=f.index)
     sm = backtest.Result([backtest.Trade(**r) for r in f.to_dict("records")]).summary(label)
     sm["acerto"] = round(float((f["pts"] > 0).mean()), 4)
+    dia = f.groupby("day")["pts"].sum()
+    sm["pior dia"] = round(float(dia.min()))
+    sm["dias negativos"] = f"{(dia < 0).mean():.0%}"
+    sm["contratos medios"] = round(float(n.mean()), 2)
+    sm["pts por contrato"] = round(float(f["pts"].sum() / n.sum()))
     return sm
 
 
@@ -172,7 +224,8 @@ for est in ESTRATEGIAS:
     sm["janelas_positivas"] = int(sum(r[est]["pts"] > 0 for r in rows))
     res[est] = sm
     print(f"  {est:9s} {sm['total pts']:+9,.0f} pts  {sm['trades']:5d} neg  acerto {sm['acerto']:.1%}  "
-          f"janelas + {sm['janelas_positivas']}/{len(rows)}", flush=True)
+          f"janelas + {sm['janelas_positivas']}/{len(rows)}  max DD {sm['max DD pts']:,}  pior dia {sm['pior dia']:+,}  "
+          f"dias - {sm['dias negativos']}  contratos {sm['contratos medios']}", flush=True)
 C = np.mean(concordancia, axis=0)
 print("\nCONCORDANCIA (correlacao media das opinioes; 1 = pensam igual, 0 = independentes)")
 print("           " + " ".join(f"{n[:8]:>8s}" for n in NOMES))
@@ -181,7 +234,8 @@ for i, n in enumerate(NOMES):
 out = ROOT / "reports"
 out.mkdir(exist_ok=True)
 (out / "meteorologistas_wf.json").write_text(json.dumps({
-    "gerado": time.strftime("%Y-%m-%d %H:%M"), "votos_para_entrar": VOTOS_PARA_ENTRAR, "janelas": rows, "resumo": res,
+    "gerado": time.strftime("%Y-%m-%d %H:%M"), "votos_para_entrar": VOTOS_PARA_ENTRAR,
+    "oposicao_veto": OPOSICAO_VETO, "max_contratos": MAX_CONTRATOS, "janelas": rows, "resumo": res,
     "concordancia": {n: {m: round(float(C[i, j]), 3) for j, m in enumerate(NOMES)} for i, n in enumerate(NOMES)}},
     ensure_ascii=False, indent=1, default=str))
 print(f"\nrelatorio em reports/meteorologistas_wf.json  ({time.time() - t0:.0f}s)")

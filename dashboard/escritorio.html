@@ -237,6 +237,7 @@ const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.shadowMap.autoUpdate = false;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 sceneEl.prepend(renderer.domElement);
 const scene = new THREE.Scene();
@@ -248,6 +249,8 @@ camera.position.copy(HOME.pos);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.copy(HOME.target);
 controls.enableDamping = true; controls.dampingFactor = .08;
+controls.addEventListener('start', () => (W3.arrastando = true));
+controls.addEventListener('end', () => (W3.arrastando = false));
 controls.minDistance = 5; controls.maxDistance = 45; controls.maxPolarAngle = 1.48;
 controls.autoRotateSpeed = .6;
 $('cam-reset').onclick = () => { zoomTarget = null; camera.position.copy(HOME.pos); controls.target.copy(HOME.target); controls.update(); };
@@ -291,11 +294,19 @@ function cube(parent, x, y, z, w, h, d, m, shadow = true) {
   mesh.castShadow = shadow; mesh.receiveShadow = true;
   parent.add(mesh); return mesh;
 }
-function canvasTex(w, h, draw) {
+function canvasTex(w, h, draw, vivo = false) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
-  const ctx = c.getContext('2d'); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); const o = { c, ctx, tex, draw: (...a) => { draw(ctx, w, h, ...a); tex.needsUpdate = true; } };
+  // canvas na memoria (nao na GPU): o envio pra textura sai mais barato que copiar de um canvas acelerado
+  const ctx = c.getContext('2d', vivo ? { willReadFrequently: true } : undefined); const tex = new THREE.CanvasTexture(c); tex.colorSpace = THREE.SRGBColorSpace;
+  // teloes que redesenham varias vezes por segundo: gerar mipmap a cada envio pra GPU custa mais que o desenho
+  if (vivo) { tex.generateMipmaps = false; tex.minFilter = THREE.LinearFilter; }
+  else tex.anisotropy = renderer.capabilities.getMaxAnisotropy(); const o = { c, ctx, tex, draw: (...a) => { draw(ctx, w, h, ...a); tex.needsUpdate = true; } };
   return o;
+}
+// telao da parede desenhado em escala k: o desenho continua em coordenadas w x h, mas manda k^2 dos pixels pra GPU
+function canvasTexK(w, h, k, draw) {
+  return canvasTex(Math.round(w * k), Math.round(h * k), (ctx, _w, _h, ...a) => {
+    ctx.setTransform(k, 0, 0, k, 0, 0); draw(ctx, w, h, ...a); ctx.setTransform(1, 0, 0, 1, 0, 0); }, true);
 }
 function plane(parent, w, h, m, x, y, z, ry = 0) {
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
@@ -689,7 +700,7 @@ function drawPlacar(ctx, w, h, d) {
 const NW = 1600, NH = 700, NET_W = 1010, SAMPLE_MS = 3200, NFPS = 25;
 // a textura da parede e menor que o desenho (60%): o upload por quadro e o que pesa; o modal desenha em resolucao cheia
 const TVN_K = .6, tvN = canvasTex(Math.round(NW * TVN_K), Math.round(NH * TVN_K), (ctx, w, h, b, team) => {
-  ctx.setTransform(TVN_K, 0, 0, TVN_K, 0, 0); drawNeural(ctx, NW, NH, b, team); ctx.setTransform(1, 0, 0, 1, 0, 0); });
+  ctx.setTransform(TVN_K, 0, 0, TVN_K, 0, 0); drawNeural(ctx, NW, NH, b, team); ctx.setTransform(1, 0, 0, 1, 0, 0); }, true);
 const NN = { brains: [], sel: 0, auto: true, edgeKey: '', edgeCache: null, lastSwitch: 0, t0: performance.now(), lastDraw: 0,
   seen: {}, fx: [], steps: 0, stepsName: '', switchT: 0, flashT: -1e9, pulses: null, pulseKey: '' };
 const kb = v => v == null ? '-' : v >= 1048576 ? fmt(v / 1048576, 1) + ' MB' : fmt(v / 1024, 0) + ' KB';
@@ -891,6 +902,11 @@ function neuralRedraw() {
   if (ZOOM.cfg?.id !== 'neural') tvN.draw(b, index?.team);
 }
 const _frus = new THREE.Frustum(), _pm = new THREE.Matrix4(), _tvp = new THREE.Vector3();
+// cada redesenho de telao e um canvas grande desenhado na CPU e enviado pra GPU: com a camera em movimento
+// o olho nao acompanha o detalhe, entao os teloes da parede caem pra 8 quadros e so 1 redesenha por quadro
+const TV = { livre: true, mexendo: 0 };
+const tvFps = fps => (performance.now() < TV.mexendo ? Math.min(fps, 8) : fps);
+function tvVez() { if (!TV.livre) return false; TV.livre = false; return true; }
 function neuralTick(now) {
   const mapa = MAP.ok;
   if (mapa ? ZOOM.cfg?.id === 'mapa' : !studyMode() || ZOOM.cfg?.id === 'neural') return;
@@ -898,8 +914,8 @@ function neuralTick(now) {
   if (!walls.left.visible) return;
   _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
   if (!_frus.intersectsObject(tvAMesh)) return;
-  const fps = camera.position.distanceTo(tvAMesh.getWorldPosition(_tvp)) > 14 ? 10 : 24;
-  if (now - NN.lastDraw < 1000 / fps) return;
+  const fps = tvFps(camera.position.distanceTo(tvAMesh.getWorldPosition(_tvp)) > 14 ? 10 : 24);
+  if (now - NN.lastDraw < 1000 / fps || !tvVez()) return;
   NN.lastDraw = now; mapa ? tvM.draw() : neuralRedraw();
 }
 function neuralEvents() {
@@ -936,9 +952,12 @@ $('neural-who').onclick = e => { const j = e.target.dataset.j; if (j == null) re
 const MAP = { d: null, ok: false };
 const OUT_C = { sobe: '#34d399', desce: '#f87171', lateral: '#94a3b8' };
 const tvM = canvasTex(Math.round(NW * TVN_K), Math.round(NH * TVN_K), (ctx, w, h) => {
-  ctx.setTransform(TVN_K, 0, 0, TVN_K, 0, 0); drawMapa(ctx, NW, NH, MAP.d); ctx.setTransform(1, 0, 0, 1, 0, 0); });
+  ctx.setTransform(TVN_K, 0, 0, TVN_K, 0, 0); drawMapa(ctx, NW, NH, MAP.d); ctx.setTransform(1, 0, 0, 1, 0, 0); }, true);
 function mapaManchete(d) {
   const c = d.chances, cl = d.clima;
+  const dc = d.decisao;
+  if (dc && !dc.entra) return [`🌫 TROVAO QUERIA ${dc.lado > 0 ? 'COMPRAR' : 'VENDER'} · NINGUEM CONFIRMOU`, '#fbbf24'];
+  if (dc && d.acao.match(/^(COMPRA|VENDE)/)) return [`${dc.lado > 0 ? '☀ ALTA' : '⛈ QUEDA'} · ${dc.confirmaram.join(' + ').toUpperCase()} CONFIRMOU`, dc.lado > 0 ? '#34d399' : '#f87171'];
   if (d.acao.startsWith('COMPRA')) return ['☀ ALTA PROVAVEL · COMPRA NO PAPEL', '#34d399'];
   if (d.acao.startsWith('VENDE')) return ['⛈ QUEDA PROVAVEL · VENDA NO PAPEL', '#f87171'];
   if (d.posicao !== 'zerado') return [`⛅ ${d.posicao.toUpperCase()} NO PAPEL`, d.posicao === 'comprado' ? '#34d399' : '#f87171'];
@@ -1109,7 +1128,7 @@ cube(meet, MCX - .3, .79, TBL.z + 1.2, .6, .02, .4, '#ddd', false);
 cube(meet, MCX - .1, .79, TBL.z + 2.8, .35, .1, .25, '#222', false);
 plant(WT - .6, D - .6, 1.1); plant(MX + .6, .6, .9);
 // TV (a placa "sala de reuniao" saiu: ficava em cima da TV)
-const tvL = canvasTex(1280, 720, (...a) => drawPerfil(...a));
+const tvL = canvasTexK(1280, 720, .6, drawPerfil);
 cube(walls.back2, MCX - 2.3, 1.15, .02, 4.6, 2.62, .12, '#111');
 const tvLMesh = plane(walls.back2, 4.45, 2.5, new THREE.MeshBasicMaterial({ map: tvL.tex, toneMapped: false }), MCX, 2.46, .15);
 const meetLamp = new THREE.PointLight('#ffe2b0', 1.1, 10, 1.4); meetLamp.position.set(MCX, 3.4, 4.5); scene.add(meetLamp);
@@ -1315,7 +1334,7 @@ function drawBook(ctx, w, h) {
     ctx.font = '16px monospace'; ctx.fillText(`a ${fmt(b.p)}`, ACX, 354); ctx.textAlign = 'left'; ctx.globalAlpha = 1;
   }
 }
-const tvBook = canvasTex(1024, 536, drawBook);
+const tvBook = canvasTexK(1024, 536, .7, drawBook);
 cube(walls.right2, WT - .14, 1.32, 2.4, .12, 2.26, 4.2, '#1b1b1b');
 const tvBookMesh = plane(walls.right2, 4.05, 2.12, new THREE.MeshBasicMaterial({ map: tvBook.tex, toneMapped: false }), WT - .15, 2.45, 4.5, -Math.PI / 2);
 ZOOM_TVS.push({ mesh: tvBookMesh, cfg: () => ({ id: 'book', title: '📊 BOOK DO WIN · AGRESSAO AO VIVO', w: 1024, h: 536, fps: 30, draw: drawBook, open: bookPoll,
@@ -1384,14 +1403,14 @@ function drawPerfil(ctx, w, h) {
   ['verde: comprou a mercado', 'vermelho: vendeu a mercado', 'amarelo piscando: acabou', 'de negociar ali'].forEach((t, k) => ctx.fillText(t, RX, 560 + k * 22));
 }
 function bookTick(now) {
-  if (ZOOM.cfg?.id !== 'perfil' && walls.back2.visible && now - PERF.last >= 1000 / 15) {
-    _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    if (_frus.intersectsObject(tvLMesh)) { PERF.last = now; tvL.draw(); }
-  }
-  if (ZOOM.cfg?.id === 'book' || !walls.right2.visible || now - BOOK.last < 1000 / 15) return;
+  const f = 1000 / tvFps(15);
   _frus.setFromProjectionMatrix(_pm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-  if (!_frus.intersectsObject(tvBookMesh)) return;
-  BOOK.last = now; tvBook.draw();
+  // o que esta esperando ha mais tempo desenha primeiro
+  const fila = [];
+  if (ZOOM.cfg?.id !== 'perfil' && walls.back2.visible && now - PERF.last >= f && _frus.intersectsObject(tvLMesh)) fila.push([PERF, tvL]);
+  if (ZOOM.cfg?.id !== 'book' && walls.right2.visible && now - BOOK.last >= f && _frus.intersectsObject(tvBookMesh)) fila.push([BOOK, tvBook]);
+  fila.sort((a, b) => a[0].last - b[0].last);
+  for (const [st, tv] of fila) { if (!tvVez()) return; st.last = now; tv.draw(); }
 }
 
 function clearBench() {
@@ -1576,7 +1595,17 @@ function events(k, st, done) {
       feed(`EMILLION ${t.side > 0 ? 'comprou' : 'vendeu'} ${t.entry_time}→${t.exit_time}: ${sgn(t.pts)} pts`, t.pts > 0 ? 'win' : 'loss');
     }
     if (st && prev.st && st.pos !== prev.st.pos && st.pos !== 0)
-      feed(`${ep.bars[k][0]} EMILLION ${st.pos > 0 ? 'ENTROU COMPRADO' : 'ENTROU VENDIDO'} (${st.pos > 0 ? st.votes.long : st.votes.short} votos)`, 'info');
+      feed(`${ep.bars[k][0]} EMILLION ${st.pos > 0 ? 'ENTROU COMPRADO' : 'ENTROU VENDIDO'}`, 'info');
+    // formato confirmacao: o Trovao propoe, o time so entra se alguem confirmar
+    const d = st?.decisao, d0 = prev.st?.decisao;
+    if (d && !(d0 && d0.lado === d.lado && d0.entra === d.entra)) {
+      const nm = ep.team.names, cap = nm[0], lado = d.lado > 0 ? 'COMPRA' : 'VENDA';
+      floatAt(W3.agents[0].headPos(), `PROPONHO ${lado}!`, d.lado > 0 ? '#5aa2ff' : '#ff9a52', 11);
+      d.confirmaram.forEach(n => { const a = W3.agents[nm.indexOf(n)]; if (a) { floatAt(a.headPos(), '✓ CONFIRMO', '#2ee66b', 11); a.jump = 1; } });
+      feed(d.entra
+        ? `${ep.bars[k][0]} ${cap} propôs ${lado} · ${d.confirmaram.join(', ')} ${d.confirmaram.length > 1 ? 'confirmaram' : 'confirmou'} ✓`
+        : `${ep.bars[k][0]} ${cap} queria ${lado} · ninguém confirmou, ficou de fora ✗`, d.entra ? 'win' : 'info');
+    }
   }
   prev = { k, st, done: done.length };
 }
@@ -1876,6 +1905,21 @@ setInterval(pollTick, 1000);
 
 // ============================================================== loop
 const clock = new THREE.Clock();
+// se o PC nao segura 50 quadros, a cena 3D renderiza em resolucao um pouco menor (os teloes nao mudam)
+const RES = { max: Math.min(devicePixelRatio, 2), min: Math.min(devicePixelRatio, 2) * .65, t0: 0, n: 0,
+  hud: new URLSearchParams(location.search).has('fps') ? Object.assign(document.body.appendChild(document.createElement('div')),
+    { style: 'position:fixed;left:8px;bottom:8px;z-index:99;font:12px monospace;color:#9fe870;background:#000a;padding:4px 8px' }) : null };
+function ajustaResolucao(now) {
+  if (!RES.t0) RES.t0 = now;
+  RES.n++;
+  if (now - RES.t0 < 1500) return;
+  const fps = RES.n * 1000 / (now - RES.t0), pr = renderer.getPixelRatio();
+  RES.t0 = now; RES.n = 0;
+  if (RES.hud) RES.hud.textContent = `${fps.toFixed(0)} fps · resolucao ${(pr / RES.max * 100).toFixed(0)}%`;
+  if (document.hidden) return;
+  const novo = fps < 45 ? Math.max(RES.min, pr - .1) : fps > 57 ? Math.min(RES.max, pr + .05) : pr;
+  if (Math.abs(novo - pr) > .01) { renderer.setPixelRatio(novo); resize(); }
+}
 function loop() {
   const dt = Math.min(.1, clock.getDelta()), now = performance.now(), tsec = now / 1000;
   // paredes entre a camera e a sala somem
@@ -1911,7 +1955,12 @@ function loop() {
     if (q.t > 1.6 || q.m.position.y < 0) { scene.remove(q.m); W3.confetti.splice(i, 1); }
   }
   maybeWalk(now); stepWalk(dt); stepSwap(dt); stepKeys(dt);
-  neuralTick(now); bookTick(now); zoomTick(now);
+  if (KEYS.size || W3.arrastando) TV.mexendo = now + 250;
+  TV.livre = !ZOOM.cfg;  // com um telao em tela cheia, ele e o unico que importa
+  // alterna: num quadro o mapa, no outro book/raio-x
+  if (W3.quadro = !W3.quadro) { neuralTick(now); bookTick(now); } else { bookTick(now); neuralTick(now); }
+  zoomTick(now);
+  if (now - (W3.sombra || 0) > 125) { W3.sombra = now; renderer.shadowMap.needsUpdate = true; }
   // replay: avanca sozinho e passa pro proximo pregao
   if (ep && index?.mode === 'replay' && !studyMode() && now - lastTick >= 1000 / REPLAY_SPEED) {
     const adv = Math.max(1, Math.floor((now - lastTick) / (1000 / REPLAY_SPEED))); lastTick = now;
@@ -1922,6 +1971,7 @@ function loop() {
   controls.update();
   renderer.render(scene, camera);
   placeLabels();
+  ajustaResolucao(now, dt);
   requestAnimationFrame(loop);
 }
 resize();
